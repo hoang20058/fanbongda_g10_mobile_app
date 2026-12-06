@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quản trị — Fan Bóng Đá</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --ink:#1b1f24; --muted:#5f6b7a; --line:#e3e7ec; --accent:#0b6e4f; --warn:#b54708; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background:var(--bg); color:var(--ink); }
+  header { padding:16px 24px; background:var(--accent); color:#fff; }
+  header h1 { margin:0; font-size:18px; }
+  main { max-width:960px; margin:0 auto; padding:24px; display:grid; gap:16px; }
+  section { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px 20px; }
+  h2 { font-size:16px; margin:0 0 12px; }
+  label { display:block; margin:8px 0 4px; color:var(--muted); font-size:13px; }
+  input { width:100%; padding:8px 10px; border:1px solid var(--line); border-radius:6px; font:inherit; }
+  button { margin-top:12px; padding:8px 14px; border:0; border-radius:6px; background:var(--accent); color:#fff; font:inherit; cursor:pointer; }
+  button.secondary { background:#e8ecef; color:var(--ink); }
+  table { width:100%; border-collapse:collapse; }
+  td, th { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); font-size:14px; }
+  .kv { display:grid; grid-template-columns: 220px 1fr; gap:4px 12px; font-size:14px; }
+  .kv div:nth-child(odd) { color:var(--muted); }
+  .err { color:var(--warn); }
+  .hidden { display:none; }
+</style>
+</head>
+<body>
+<header><h1>Quản trị — ứng dụng Fan Bóng Đá</h1></header>
+<main>
+  <section id="login">
+    <h2>Đăng nhập quản trị viên</h2>
+    <label for="email">Email</label><input id="email" value="admin@fanthethao.local">
+    <label for="pw">Mật khẩu</label><input id="pw" type="password">
+    <button id="btnLogin">Đăng nhập</button>
+    <p id="loginErr" class="err"></p>
+  </section>
+
+  <section id="status" class="hidden">
+    <h2>Trạng thái đồng bộ và hạn mức</h2>
+    <div class="kv" id="kv"></div>
+    <button class="secondary" id="btnRefresh">Làm mới</button>
+    <button class="secondary" id="btnSync">Đồng bộ lịch ngay</button>
+    <button id="btnReplay">Phát lại dữ liệu mô phỏng từ đầu</button>
+    <p id="msg"></p>
+  </section>
+
+  <section id="reports" class="hidden">
+    <h2>Báo cáo nội dung thảo luận</h2>
+    <table><thead><tr><th>Tin nhắn</th><th>Người gửi</th><th>Báo cáo</th><th>Trạng thái</th><th></th></tr></thead><tbody id="reportRows"></tbody></table>
+    <button class="secondary" id="btnReports">Làm mới</button>
+  </section>
+
+  <section id="reviewReports" class="hidden">
+    <h2>Báo cáo đánh giá trận của người hâm mộ</h2>
+    <table><thead><tr><th>Đánh giá</th><th>Người viết</th><th>Báo cáo</th><th>Trạng thái</th><th></th></tr></thead><tbody id="reviewRows"></tbody></table>
+    <button class="secondary" id="btnReviewReports">Làm mới</button>
+  </section>
+
+  <section id="news" class="hidden">
+    <h2>Nguồn tin tức</h2>
+    <div class="kv" id="newsKv"></div>
+  </section>
+
+  <section id="comps" class="hidden">
+    <h2>Giải đấu hỗ trợ</h2>
+    <table><thead><tr><th>Giải</th><th>Nguồn</th><th>Thể thức</th><th>Hỗ trợ</th></tr></thead><tbody id="compRows"></tbody></table>
+  </section>
+</main>
+<script>
+  let token = null;
+  const $ = (id) => document.getElementById(id);
+  async function api(path, opts = {}) {
+    const res = await fetch(path, { ...opts, headers: { 'content-type': 'application/json', ...(token ? { authorization: 'Bearer ' + token } : {}) } });
+    if (res.status === 204) return null;
+    const body = await res.json();
+    if (!res.ok) throw new Error(body?.error?.message ?? res.statusText);
+    return body;
+  }
+  function fmt(v) { if (v === null || v === undefined) return '—'; if (typeof v === 'object') return JSON.stringify(v); return String(v); }
+  async function loadStatus() {
+    const s = await api('/api/admin/status');
+    const rows = [
+      ['Chế độ dữ liệu', s.dataMode === 'replay' ? 'Dữ liệu mô phỏng (phát lại)' : 'API-Football'],
+      ['Mốc phát lại', s.replay ? s.replay.anchor + ' (tốc độ x' + s.replay.speed + ')' : '—'],
+      ['Lần gọi nguồn thành công', s.provider.lastSuccessAt],
+      ['Lỗi gần nhất', s.provider.lastError ? s.provider.lastErrorAt + ' — ' + s.provider.lastError : '—'],
+      ['Hết hạn mức tới', s.provider.quotaExhaustedUntil],
+      ['Gọi API 24h (tổng / lỗi)', s.apiCalls24h.total + ' / ' + s.apiCalls24h.errors],
+      ['Hạn mức còn lại', s.apiCalls24h.quota_remaining],
+      ['Trận đang theo dõi trực tiếp', s.worker.liveFixturesTracked],
+      ['Snapshot đã xử lý', s.worker.detailsApplied],
+      ['Bản trùng đã gộp', s.worker.duplicatesCollapsed],
+      ['Sự kiện bị hủy / đính chính', s.worker.eventsCancelled + ' / ' + s.worker.eventsCorrected],
+      ['Outbox', s.outbox],
+      ['WebSocket', s.websocket.connections + ' kết nối (' + s.websocket.authenticated + ' đã đăng nhập)'],
+      ['Dịch vụ', 'AI: ' + (s.services.ai ? 'bật' : 'tắt') + ' · Push FCM: ' + (s.services.push ? 'bật' : 'tắt') + ' · Cache: ' + s.services.cache],
+    ];
+    $('kv').innerHTML = rows.map(([k, v]) => '<div>' + k + '</div><div>' + fmt(v) + '</div>').join('');
+    $('btnReplay').classList.toggle('hidden', s.dataMode !== 'replay');
+    renderNews(s);
+  }
+  async function loadComps() {
+    const { items } = await api('/api/admin/competitions');
+    $('compRows').innerHTML = items.map((c) =>
+      '<tr><td>' + c.name + '</td><td>' + c.provider + '</td><td>' + (c.type === 'cup' ? 'Cúp' : 'Vô địch') + '</td>' +
+      '<td><input type="checkbox" data-id="' + c.id + '"' + (c.supported ? ' checked' : '') + '></td></tr>').join('');
+    document.querySelectorAll('#compRows input').forEach((el) => el.addEventListener('change', async (e) => {
+      await api('/api/admin/competitions/' + e.target.dataset.id, { method: 'PATCH', body: JSON.stringify({ supported: e.target.checked }) });
+    }));
+  }
+  const REASONS = { spam: 'Spam', offensive: 'Xúc phạm', other: 'Khác' };
+  const esc = (t) => String(t ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  async function loadReports() {
+    const { items } = await api('/api/admin/reports');
+    $('reportRows').innerHTML = items.length ? items.map((r) =>
+      '<tr><td>' + esc(r.content) + '<br><small>Trận #' + r.fixture_id + '</small></td><td>' + esc(r.author) + '</td>' +
+      '<td>' + r.reports + ' (' + r.reasons.map((x) => REASONS[x] || x).join(', ') + ')</td>' +
+      '<td>' + (r.status === 'hidden' ? 'Đã ẩn' : 'Đang hiển thị') + '</td>' +
+      '<td><button data-act="' + (r.status === 'hidden' ? 'unhide' : 'hide') + '" data-id="' + r.message_id + '">' + (r.status === 'hidden' ? 'Hiện lại' : 'Ẩn') + '</button> ' +
+      '<button class="secondary" data-act="dismiss" data-id="' + r.message_id + '">Bỏ qua</button></td></tr>').join('')
+      : '<tr><td colspan="5">Không có báo cáo đang chờ xử lý.</td></tr>';
+    document.querySelectorAll('#reportRows button').forEach((b) => b.addEventListener('click', async () => {
+      await api('/api/admin/messages/' + b.dataset.id + '/' + b.dataset.act, { method: 'POST', body: '{}' });
+      loadReports();
+    }));
+  }
+  $('btnReports').onclick = loadReports;
+
+  async function loadReviewReports() {
+    const { items } = await api('/api/admin/review-reports');
+    $('reviewRows').innerHTML = items.length ? items.map((r) =>
+      '<tr><td>' + '★'.repeat(r.rating) + '<br>' + esc(r.comment) + '<br><small>Trận #' + r.fixture_id + '</small></td><td>' + esc(r.author) + '</td>' +
+      '<td>' + r.reports + ' (' + r.reasons.map((x) => REASONS[x] || x).join(', ') + ')</td>' +
+      '<td>' + (r.status === 'hidden' ? 'Đã ẩn' : 'Đang hiển thị') + '</td>' +
+      '<td><button data-act="' + (r.status === 'hidden' ? 'unhide' : 'hide') + '" data-id="' + r.review_id + '">' + (r.status === 'hidden' ? 'Hiện lại' : 'Ẩn') + '</button> ' +
+      '<button class="secondary" data-act="dismiss" data-id="' + r.review_id + '">Bỏ qua</button></td></tr>').join('')
+      : '<tr><td colspan="5">Không có báo cáo đang chờ xử lý.</td></tr>';
+    document.querySelectorAll('#reviewRows button').forEach((b) => b.addEventListener('click', async () => {
+      await api('/api/admin/reviews/' + b.dataset.id + '/' + b.dataset.act, { method: 'POST', body: '{}' });
+      loadReviewReports();
+    }));
+  }
+  $('btnReviewReports').onclick = loadReviewReports;
+
+  function renderNews(s) {
+    const feeds = Object.entries(s.news?.feeds ?? {});
+    $('newsKv').innerHTML = (feeds.length ? feeds.map(([name, f]) =>
+      '<div>' + esc(name) + '</div><div>' + (f.ok ? 'OK — ' + f.items + ' bài' : 'Lỗi: ' + esc(f.error)) + ' (' + esc(f.at) + ')</div>').join('')
+      : '<div>Nguồn tin</div><div>Chưa cấu hình NEWS_FEEDS</div>') +
+      '<div>Đồng bộ gần nhất</div><div>' + fmt(s.news?.lastSyncAt) + '</div>';
+  }
+
+  $('btnLogin').onclick = async () => {
+    try {
+      const r = await api('/api/auth/login', { method: 'POST', body: JSON.stringify({ email: $('email').value, password: $('pw').value }) });
+      if (r.user.role !== 'admin') throw new Error('Tài khoản không có quyền quản trị');
+      token = r.token;
+      $('login').classList.add('hidden');
+      ['status', 'reports', 'reviewReports', 'news', 'comps'].forEach((id) => $(id).classList.remove('hidden'));
+      await loadStatus(); await loadReports(); await loadReviewReports(); await loadComps();
+    } catch (e) { $('loginErr').textContent = e.message; }
+  };
+  $('btnRefresh').onclick = loadStatus;
+  $('btnSync').onclick = async () => { $('msg').textContent = 'Đang đồng bộ…'; await api('/api/admin/sync', { method: 'POST' }); $('msg').textContent = 'Đã đồng bộ.'; loadStatus(); };
+  $('btnReplay').onclick = async () => {
+    $('msg').textContent = 'Đang phát lại…';
+    try { const r = await api('/api/admin/replay/restart', { method: 'POST' }); $('msg').textContent = r.message; loadStatus(); }
+    catch (e) { $('msg').textContent = e.message; }
+  };
+</script>
+</body>
+</html>

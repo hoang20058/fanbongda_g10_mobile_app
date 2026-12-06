@@ -1,0 +1,364 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import { getAnalyses } from '../analysis/analysisService.js';
+import { llmConfigured } from '../analysis/llm.js';
+import { cache } from '../cache.js';
+import { config } from '../config.js';
+import { query, queryOne } from '../db/pool.js';
+import { fcmEnabled } from '../notifications/fcm.js';
+import { dataModeLabel, getProvider } from '../providers/index.js';
+import { currentProvider, fixtureDetail, headToHead, staleInfo, summaries } from '../services/fixtures.js';
+import { playerIdentity } from '../services/playerIdentity.js';
+import { archivedCalendar } from '../services/seasonCalendar.js';
+import { archiveActiveFixture, archiveClockInfo, archiveDemoEnabled, archiveDetail, archiveNow, archiveSummary } from '../services/archiveDemo.js';
+import { standoutPlayers } from '../services/standoutPlayers.js';
+import { fetchDetailNow } from '../sync/worker.js';
+import { HttpError } from '../util/log.js';
+import { foldVi } from '../util/text.js';
+
+export const publicRouter = Router();
+
+const idParam = z.coerce.number().int().positive();
+
+function parseId(raw: string) {
+  const r = idParam.safeParse(raw);
+  if (!r.success) throw new HttpError(400, 'bad_id', 'Mã không hợp lệ');
+  return r.data;
+}
+
+const listTtl = () => (config.dataMode === 'replay' ? 5 : 30);
+
+// ------------------------------------------------------------------ meta
+publicRouter.get('/meta', async (_req, res) => {
+  res.json({
+    dataMode: config.dataMode,
+    dataModeLabel: dataModeLabel(),
+    isSimulated: config.dataMode === 'replay',
+    supportedNotificationTypes: getProvider().supportedNotificationTypes(),
+    aiConfigured: llmConfigured(),
+    pushConfigured: fcmEnabled(),
+    serverTime: new Date().toISOString(),
+    archivedCalendar: await archivedCalendar(),
+    archiveDemo: archiveClockInfo(),
+  });
+});
+
+// ------------------------------------------------------------------ FR04: lịch thi đấu và kết quả theo ngày
+const STATUS_FILTER: Record<string, string> = {
+  all: 'TRUE',
+  live: `f.status_group = 'live'`,
+  upcoming: `f.status_group = 'scheduled'`,
+  finished: `f.status_group = 'finished'`,
+  postponed_cancelled: `f.status_group IN ('postponed','cancelled')`,
+};
+
+const ARCHIVE_STATUS_GROUPS = {
+  all: [],
+  live: ['live'],
+  upcoming: ['scheduled'],
+  finished: ['finished'],
+  postponed_cancelled: ['postponed', 'cancelled'],
+};
+
+publicRouter.get('/fixtures', async (req, res) => {
+  const q = z
+    .object({
+      from: z.string().datetime({ offset: true }),
+      to: z.string().datetime({ offset: true }),
+      status: z.enum(['all', 'live', 'upcoming', 'finished', 'postponed_cancelled']).default('all'),
+      competitionId: z.coerce.number().int().positive().optional(),
+    })
+    .parse(req.query);
+  const from = new Date(q.from);
+  const to = new Date(q.to);
+  if (!(to > from) || to.getTime() - from.getTime() > 3 * 86400_000) throw new HttpError(400, 'bad_range', 'Khoảng thời gian không hợp lệ (tối đa 3 ngày)');
+
+  const key = `fixtures:list:${currentProvider()}:${from.toISOString()}:${to.toISOString()}:${q.status}:${q.competitionId ?? ''}`;
+  const demo = archiveDemoEnabled();
+  const cached = demo ? null : await cache.getJson<any>(key);
+  if (cached) return res.json(cached);
+
+  const params: unknown[] = [currentProvider(), from, to];
+  let where = `f.provider = $1 AND c.supported AND f.kickoff_at >= $2 AND f.kickoff_at < $3 AND ${demo ? 'TRUE' : STATUS_FILTER[q.status]}`;
+  if (q.competitionId) {
+    params.push(q.competitionId);
+    where += ` AND f.competition_id = $${params.length}`;
+  }
+  const saved = await summaries(where, params, 'c.id ASC, f.kickoff_at ASC, f.id ASC', 1000);
+  const now = archiveNow();
+  const list = demo ? saved.map((fixture) => archiveSummary(fixture, now))
+    .filter((fixture) => q.status === 'all' || ARCHIVE_STATUS_GROUPS[q.status].includes(fixture.status.group)) : saved;
+  const groups: { competition: (typeof list)[number]['competition']; fixtures: typeof list }[] = [];
+  for (const fx of list) {
+    let g = groups.find((x) => x.competition.id === fx.competition.id);
+    if (!g) {
+      g = { competition: fx.competition, fixtures: [] };
+      groups.push(g);
+    }
+    g.fixtures.push(fx);
+  }
+  const body = { groups, total: list.length, generatedAt: new Date().toISOString() };
+  if (!demo) await cache.setJson(key, body, listTtl());
+  res.json(body);
+});
+
+// ------------------------------------------------------------------ FR06: chi tiết trận
+publicRouter.get('/fixtures/:id', async (req, res) => {
+  const id = parseId(req.params.id);
+  const playback = archiveDetail(id);
+  if (playback) return res.json(playback);
+  const head = await queryOne<{ data_version: number; has_detail: boolean; status_group: string; synced_at: Date | null }>(
+    'SELECT data_version, has_detail, status_group, synced_at FROM fixtures WHERE id = $1',
+    [id],
+  );
+  if (!head) throw new HttpError(404, 'not_found', 'Không tìm thấy trận đấu');
+  if (!archiveDemoEnabled() && !head.has_detail && head.status_group !== 'scheduled') {
+    await Promise.race([fetchDetailNow(id), new Promise((r) => setTimeout(r, 5000))]);
+  }
+  const fresh = await queryOne<{ data_version: number }>('SELECT data_version FROM fixtures WHERE id = $1', [id]);
+  const key = `fixture:${id}:detail:source:v${fresh!.data_version}`;
+  let dto = await cache.getJson<Awaited<ReturnType<typeof fixtureDetail>>>(key);
+  if (!dto) {
+    dto = await fixtureDetail(id);
+    if (dto) await cache.setJson(key, dto, 300);
+  }
+  if (!dto) throw new HttpError(404, 'not_found', 'Không tìm thấy trận đấu');
+  // Cờ dữ liệu cũ phụ thuộc thời gian → luôn tính lại
+  const now = await queryOne<{ synced_at: Date | null; status_group: any }>('SELECT synced_at, status_group FROM fixtures WHERE id=$1', [id]);
+  const st = staleInfo(now!.status_group, now!.synced_at);
+  res.json({ ...dto, syncedAt: now!.synced_at?.toISOString() ?? null, stale: st.stale, staleReason: st.reason });
+});
+
+publicRouter.get('/fixtures/:id/h2h', async (req, res) => {
+  const id = parseId(req.params.id);
+  if (archiveActiveFixture(id)) {
+    const data = await headToHead(id, new Date(archiveNow()));
+    if (!data) throw new HttpError(404, 'not_found', 'Không tìm thấy trận đấu');
+    return res.json(data);
+  }
+  const key = `fixture:${id}:h2h`;
+  const cached = await cache.getJson(key);
+  if (cached) return res.json(cached);
+  const data = await headToHead(id);
+  if (!data) throw new HttpError(404, 'not_found', 'Không tìm thấy trận đấu');
+  await cache.setJson(key, data, 120);
+  res.json(data);
+});
+
+publicRouter.get('/fixtures/:id/analysis', async (req, res) => {
+  const id = parseId(req.params.id);
+  if (archiveActiveFixture(id)) return res.json({ items: [], aiConfigured: false });
+  res.json(await getAnalyses(id));
+});
+
+// ------------------------------------------------------------------ FR08: giải đấu
+async function competitionRow(id: number) {
+  const c = await queryOne<any>(
+    `SELECT c.*, s.id AS season_id, s.label AS season_label, s.year AS season_year, s.start_date, s.end_date
+     FROM competitions c
+     LEFT JOIN LATERAL (SELECT * FROM seasons WHERE competition_id = c.id ORDER BY is_current DESC, year DESC LIMIT 1) s ON TRUE
+     WHERE c.id = $1 AND c.provider = $2`,
+    [id, currentProvider()],
+  );
+  if (!c) throw new HttpError(404, 'not_found', 'Không tìm thấy giải đấu');
+  return c;
+}
+
+function competitionDTO(c: any) {
+  return {
+    id: c.id,
+    name: c.name,
+    country: c.country,
+    type: c.type,
+    logoUrl: c.logo_url,
+    hasStandings: c.has_standings,
+    supported: c.supported,
+    season: c.season_id
+      ? {
+          id: c.season_id,
+          label: c.season_label,
+          year: c.season_year,
+          startDate: c.start_date ? new Date(c.start_date).toISOString().slice(0, 10) : null,
+          endDate: c.end_date ? new Date(c.end_date).toISOString().slice(0, 10) : null,
+        }
+      : null,
+  };
+}
+
+publicRouter.get('/competitions', async (_req, res) => {
+  const rows = await query<any>(
+    `SELECT c.*, s.id AS season_id, s.label AS season_label, s.year AS season_year, s.start_date, s.end_date
+     FROM competitions c
+     LEFT JOIN LATERAL (SELECT * FROM seasons WHERE competition_id = c.id ORDER BY is_current DESC, year DESC LIMIT 1) s ON TRUE
+     WHERE c.provider = $1 AND c.supported ORDER BY c.type DESC, c.id`,
+    [currentProvider()],
+  );
+  res.json({ items: rows.map(competitionDTO) });
+});
+
+publicRouter.get('/competitions/:id', async (req, res) => {
+  const c = await competitionRow(parseId(req.params.id));
+  const teams = c.season_id
+    ? await query<any>(
+        `SELECT t.id, t.name, t.short_name, t.logo_url FROM season_teams st JOIN teams t ON t.id = st.team_id
+         WHERE st.season_id = $1 ORDER BY t.name`,
+        [c.season_id],
+      )
+    : [];
+  res.json({
+    competition: competitionDTO(c),
+    teams: teams.map((t) => ({ id: t.id, name: t.name, shortName: t.short_name, logoUrl: t.logo_url })),
+  });
+});
+
+publicRouter.get('/competitions/:id/fixtures', async (req, res) => {
+  const c = await competitionRow(parseId(req.params.id));
+  const list = c.season_id ? await summaries('f.season_id = $1', [c.season_id], 'f.kickoff_at ASC, f.id ASC', 1000) : [];
+  const rounds: { round: string | null; fixtures: typeof list }[] = [];
+  const asOf = archiveNow();
+  for (const fx of list) {
+    let r = rounds.find((x) => x.round === fx.round);
+    if (!r) {
+      r = { round: fx.round, fixtures: [] };
+      rounds.push(r);
+    }
+    r.fixtures.push(archiveSummary(fx, asOf));
+  }
+  res.json({ season: competitionDTO(c).season, rounds });
+});
+
+publicRouter.get('/competitions/:id/standout', async (req, res) => {
+  const c = await competitionRow(parseId(req.params.id));
+  res.json({ items: c.season_id ? await standoutPlayers({ seasonId: c.season_id }) : [] });
+});
+
+publicRouter.get('/competitions/:id/standings', async (req, res) => {
+  const c = await competitionRow(parseId(req.params.id));
+  if (!c.has_standings) return res.json({ available: false, reason: 'format', groups: [], updatedAt: null });
+  const rows = c.season_id
+    ? await query<any>(
+        `SELECT s.*, t.name, t.short_name, t.logo_url FROM standings s JOIN teams t ON t.id = s.team_id
+         WHERE s.season_id = $1 ORDER BY s.group_name, s.rank`,
+        [c.season_id],
+      )
+    : [];
+  if (!rows.length) return res.json({ available: false, reason: 'no_data', groups: [], updatedAt: null });
+  const groups: { name: string; rows: any[] }[] = [];
+  for (const r of rows) {
+    let g = groups.find((x) => x.name === r.group_name);
+    if (!g) {
+      g = { name: r.group_name, rows: [] };
+      groups.push(g);
+    }
+    g.rows.push({
+      rank: r.rank,
+      team: { id: r.team_id, name: r.name, shortName: r.short_name, logoUrl: r.logo_url },
+      played: r.played,
+      win: r.win,
+      draw: r.draw,
+      lose: r.lose,
+      goalsFor: r.goals_for,
+      goalsAgainst: r.goals_against,
+      goalDiff: r.goals_for - r.goals_against,
+      points: r.points,
+      form: r.form,
+    });
+  }
+  res.json({ available: true, reason: null, groups, updatedAt: rows[0].updated_at });
+});
+
+// ------------------------------------------------------------------ FR08: đội bóng
+publicRouter.get('/teams/:id', async (req, res) => {
+  const id = parseId(req.params.id);
+  const t = await queryOne<any>('SELECT * FROM teams WHERE id = $1 AND provider = $2', [id, currentProvider()]);
+  if (!t) throw new HttpError(404, 'not_found', 'Không tìm thấy đội bóng');
+  const comps = await query<any>(
+    `SELECT DISTINCT c.id, c.name, c.type FROM season_teams st JOIN seasons s ON s.id = st.season_id
+     JOIN competitions c ON c.id = s.competition_id WHERE st.team_id = $1 AND c.supported ORDER BY c.id`,
+    [id],
+  );
+  const seasonStats = await query<any>(
+    `SELECT st.*, c.id AS competition_id, c.name AS competition_name, s.label AS season_label
+     FROM standings st JOIN seasons s ON s.id = st.season_id JOIN competitions c ON c.id = s.competition_id
+     WHERE st.team_id = $1 AND s.is_current ORDER BY c.id`,
+    [id],
+  );
+  const players = await query<any>('SELECT * FROM players WHERE team_id = $1 ORDER BY number NULLS LAST, name', [id]);
+
+  const standout = await standoutPlayers({ teamId: id });
+  res.json({
+    team: {
+      id: t.id,
+      name: t.name,
+      shortName: t.short_name,
+      country: t.country,
+      founded: t.founded,
+      venue: { name: t.venue_name, city: t.venue_city },
+      logoUrl: t.logo_url,
+    },
+    competitions: comps.map((c) => ({ id: c.id, name: c.name, type: c.type })),
+    seasonStats: seasonStats.map((s) => ({
+      competitionId: s.competition_id,
+      competitionName: s.competition_name,
+      season: s.season_label,
+      rank: s.rank,
+      played: s.played,
+      win: s.win,
+      draw: s.draw,
+      lose: s.lose,
+      goalsFor: s.goals_for,
+      goalsAgainst: s.goals_against,
+      points: s.points,
+    })),
+    standout,
+    standoutScope: 'Mùa giải hiện tại, các trận đã kết thúc thuộc giải được hỗ trợ',
+    squad: {
+      available: players.length > 0,
+      players: players.map((p) => ({ ...playerIdentity(p), nationality: p.nationality, age: p.age })),
+    },
+  });
+});
+
+publicRouter.get('/teams/:id/fixtures', async (req, res) => {
+  const id = parseId(req.params.id);
+  const base = `f.provider = $1 AND c.supported AND (f.home_team_id = $2 OR f.away_team_id = $2)`;
+  if (archiveDemoEnabled()) {
+    const asOf = archiveNow();
+    const fixtures = (await summaries(base, [currentProvider(), id], 'f.kickoff_at DESC, f.id DESC', 1000))
+      .map((fixture) => archiveSummary(fixture, asOf));
+    const upcoming = fixtures.filter((f) => ['live', 'scheduled', 'postponed'].includes(f.status.group)).reverse().slice(0, 15);
+    const results = fixtures.filter((f) => ['finished', 'cancelled'].includes(f.status.group)).slice(0, 15);
+    return res.json({ upcoming, results });
+  }
+  const upcoming = await summaries(`${base} AND f.status_group IN ('scheduled','live','postponed')`, [currentProvider(), id], 'f.kickoff_at ASC', 15);
+  const results = await summaries(`${base} AND f.status_group IN ('finished','cancelled')`, [currentProvider(), id], 'f.kickoff_at DESC', 15);
+  res.json({ upcoming, results });
+});
+
+// ------------------------------------------------------------------ FR05: tìm kiếm đội bóng và giải đấu
+publicRouter.get('/search', async (req, res) => {
+  const { q } = z.object({ q: z.string().trim().min(2, 'Nhập ít nhất 2 ký tự').max(60) }).parse(req.query);
+  const term = `%${foldVi(q).replace(/[%_]/g, '')}%`;
+  const teams = await query<any>(
+    `SELECT id, name, short_name, country, logo_url FROM teams WHERE provider = $1 AND (search_name LIKE $2 OR lower(short_name) LIKE $2)
+     ORDER BY name LIMIT 20`,
+    [currentProvider(), term],
+  );
+  const comps = await query<any>(
+    `SELECT id, name, country, type, logo_url FROM competitions WHERE provider = $1 AND supported AND search_name LIKE $2 ORDER BY name LIMIT 20`,
+    [currentProvider(), term],
+  );
+  // FR05 (P1): tìm cầu thủ
+  const players = await query<any>(
+    `SELECT p.id, p.name, p.position, p.number, p.provider, p.provider_id, t.id AS team_id, t.name AS team_name FROM players p
+     LEFT JOIN teams t ON t.id = p.team_id WHERE p.provider = $1 AND p.search_name LIKE $2 ORDER BY p.name LIMIT 20`,
+    [currentProvider(), term],
+  );
+  res.json({
+    query: q,
+    players: players.map(playerIdentity),
+    teams: teams.map((t) => ({ id: t.id, name: t.name, shortName: t.short_name, country: t.country, logoUrl: t.logo_url })),
+    competitions: comps.map((c) => ({ id: c.id, name: c.name, country: c.country, type: c.type, logoUrl: c.logo_url })),
+  });
+});
+

@@ -1,0 +1,328 @@
+@file:OptIn(ExperimentalMaterial3Api::class)
+
+package vn.btl.fanbongda.ui.competition
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.ScrollableTabRow
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Tab
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import vn.btl.fanbongda.AppContainer
+import vn.btl.fanbongda.data.ApiResult
+import vn.btl.fanbongda.data.CompetitionDetailResponse
+import vn.btl.fanbongda.data.CompetitionFixturesResponse
+import vn.btl.fanbongda.data.StandingRow
+import vn.btl.fanbongda.data.StandingsResponse
+import vn.btl.fanbongda.data.StandoutResponse
+import vn.btl.fanbongda.ui.Nav
+import vn.btl.fanbongda.ui.appViewModel
+import vn.btl.fanbongda.ui.common.DataModeBanner
+import vn.btl.fanbongda.ui.common.EmptyView
+import vn.btl.fanbongda.ui.common.ErrorView
+import vn.btl.fanbongda.ui.common.FixtureRow
+import vn.btl.fanbongda.ui.common.FollowButton
+import vn.btl.fanbongda.ui.common.LoadingView
+import vn.btl.fanbongda.ui.common.SectionTitle
+import vn.btl.fanbongda.ui.common.StandoutPlayerCard
+import vn.btl.fanbongda.ui.common.TeamCrest
+import vn.btl.fanbongda.ui.common.UiState
+import vn.btl.fanbongda.ui.common.rememberFollowController
+import vn.btl.fanbongda.ui.util.Fmt
+
+/** FR08 — trang giải đấu: thông tin mùa, lịch, kết quả và bảng xếp hạng nếu thể thức và nguồn hỗ trợ. */
+class CompetitionViewModel(private val id: Long, private val c: AppContainer) : ViewModel() {
+    private val _info = MutableStateFlow<UiState<CompetitionDetailResponse>>(UiState.Loading)
+    val info: StateFlow<UiState<CompetitionDetailResponse>> = _info.asStateFlow()
+    private val _fixtures = MutableStateFlow<UiState<CompetitionFixturesResponse>>(UiState.Loading)
+    val fixtures: StateFlow<UiState<CompetitionFixturesResponse>> = _fixtures.asStateFlow()
+    private val _standings = MutableStateFlow<UiState<StandingsResponse>>(UiState.Loading)
+    val standings: StateFlow<UiState<StandingsResponse>> = _standings.asStateFlow()
+    private val _standout = MutableStateFlow<UiState<StandoutResponse>>(UiState.Loading)
+    val standout: StateFlow<UiState<StandoutResponse>> = _standout.asStateFlow()
+
+    fun loadStandout() {
+        viewModelScope.launch {
+            _standout.value = UiState.Loading
+            _standout.value = when (val result = c.football.competitionStandout(id)) {
+                is ApiResult.Ok -> UiState.Success(result.data)
+                is ApiResult.Err -> UiState.Error(result.message, result.offline)
+            }
+        }
+    }
+
+    init {
+        load()
+        viewModelScope.launch {
+            c.liveSocket.fixtureUpdates.collect { update ->
+                if (c.football.meta.value?.archiveDemo == null || update.competition.id != id) return@collect
+                val current = (_fixtures.value as? UiState.Success)?.data ?: return@collect
+                _fixtures.value = UiState.Success(current.copy(rounds = current.rounds.map { round ->
+                    if (round.fixtures.none { it.id == update.id }) round
+                    else round.copy(fixtures = round.fixtures.map { if (it.id == update.id) update else it })
+                }))
+            }
+        }
+    }
+
+    fun load() {
+        viewModelScope.launch {
+            _info.value = UiState.Loading
+            _info.value = when (val r = c.football.competition(id)) {
+                is ApiResult.Ok -> UiState.Success(r.data)
+                is ApiResult.Err -> UiState.Error(r.message, r.offline)
+            }
+        }
+        viewModelScope.launch {
+            _fixtures.value = when (val r = c.football.competitionFixtures(id)) {
+                is ApiResult.Ok -> UiState.Success(r.data)
+                is ApiResult.Err -> UiState.Error(r.message, r.offline)
+            }
+        }
+        viewModelScope.launch {
+            _standings.value = when (val r = c.football.standings(id)) {
+                is ApiResult.Ok -> UiState.Success(r.data)
+                is ApiResult.Err -> UiState.Error(r.message, r.offline)
+            }
+        }
+    }
+}
+
+@Composable
+fun CompetitionScreen(id: Long, nav: Nav) {
+    val vm = appViewModel(key = "competition-$id") { CompetitionViewModel(id, it) }
+    val info by vm.info.collectAsStateWithLifecycle()
+    val fixtures by vm.fixtures.collectAsStateWithLifecycle()
+    val standings by vm.standings.collectAsStateWithLifecycle()
+    val standout by vm.standout.collectAsStateWithLifecycle()
+    val snackbar = remember { SnackbarHostState() }
+    val follow = rememberFollowController(snackbar, nav)
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    LaunchedEffect(tab) {
+        if (tab == 3) vm.loadStandout()
+    }
+
+    Scaffold(
+        snackbarHost = { SnackbarHost(snackbar) },
+        topBar = {
+            val c = (info as? UiState.Success)?.data?.competition
+            TopAppBar(
+                title = { Text(c?.name ?: "Giải đấu", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                navigationIcon = { IconButton(onClick = { nav.back() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Quay lại") } },
+                actions = { if (c != null) FollowButton(follow.isFollowingCompetition(c.id)) { follow.toggleCompetition(c.toRef()) } },
+            )
+        },
+    ) { padding ->
+        Column(Modifier.padding(padding).fillMaxSize()) {
+            DataModeBanner()
+            when (val s = info) {
+                UiState.Loading -> LoadingView()
+                is UiState.Error -> ErrorView(s.message, onRetry = vm::load)
+                is UiState.Success -> {
+                    val c = s.data.competition
+                    Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        TeamCrest(c.name, c.logoUrl, size = 56.dp)
+                        Spacer(Modifier.width(16.dp))
+                        Column {
+                            Text(c.name, style = MaterialTheme.typography.titleLarge)
+                            Text(
+                                listOfNotNull(c.country, if (c.type == "cup") "Cúp (loại trực tiếp)" else "Giải vô địch").joinToString(" • "),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            c.season?.let { se ->
+                                val range = if (se.startDate != null && se.endDate != null) " (${se.startDate} → ${se.endDate})" else ""
+                                Text("Mùa ${se.label}$range", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                    ScrollableTabRow(selectedTabIndex = tab, edgePadding = 12.dp) {
+                        listOf("Lịch & kết quả", "Bảng xếp hạng", "Đội bóng", "Cầu thủ nổi bật").forEachIndexed { i, title ->
+                            Tab(selected = tab == i, onClick = { tab = i }, text = { Text(title) })
+                        }
+                    }
+                    when (tab) {
+                        0 -> RoundsList(fixtures, onFixture = { nav.match(it) }, onRetry = vm::load)
+                        1 -> StandingsTable(standings, onTeam = { nav.team(it) }, onRetry = vm::load)
+                        2 -> LazyColumn(Modifier.fillMaxSize()) {
+                            if (s.data.teams.isEmpty()) item { EmptyView("Chưa có danh sách đội") }
+                            items(s.data.teams, key = { it.id }) { t ->
+                                ListItem(
+                                    modifier = Modifier.clickable { nav.team(t.id) },
+                                    leadingContent = { TeamCrest(t.name, t.logoUrl, size = 32.dp, shortName = t.shortName) },
+                                    headlineContent = { Text(t.name) },
+                                    trailingContent = { FollowButton(follow.isFollowingTeam(t.id)) { follow.toggleTeam(t) } },
+                                )
+                            }
+                        }
+                        3 -> when (val state = standout) {
+                            UiState.Loading -> LoadingView()
+                            is UiState.Error -> ErrorView(state.message, onRetry = vm::loadStandout)
+                            is UiState.Success -> {
+                                if (state.data.items.isEmpty()) {
+                                    EmptyView("Chưa có thống kê cầu thủ của mùa này")
+                                } else {
+                                    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 12.dp)) {
+                                        item {
+                                            Text("Tính từ các trận đã kết thúc và đã đồng bộ",
+                                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                                                style = MaterialTheme.typography.bodySmall)
+                                        }
+                                        items(state.data.items, key = { it.category }) {
+                                            StandoutPlayerCard(it, showTeam = true, onPlayer = nav::player)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RoundsList(state: UiState<CompetitionFixturesResponse>, onFixture: (Long) -> Unit, onRetry: () -> Unit) {
+    when (state) {
+        UiState.Loading -> LoadingView()
+        is UiState.Error -> ErrorView(state.message, onRetry)
+        is UiState.Success -> {
+            val rounds = state.data.rounds
+            if (rounds.isEmpty()) {
+                EmptyView("Chưa có lịch thi đấu")
+                return
+            }
+            // Mở sẵn ở vòng hiện tại: vòng đầu tiên còn trận chưa kết thúc
+            val currentRound = rounds.indexOfFirst { r -> r.fixtures.any { !it.status.isFinished && it.status.group != "cancelled" } }.let { if (it < 0) rounds.lastIndex else it }
+            val firstItemIndex = rounds.take(currentRound).sumOf { it.fixtures.size + 1 }
+            val listState = rememberLazyListState()
+            LaunchedEffect(firstItemIndex) { listState.scrollToItem(firstItemIndex) }
+            LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = 24.dp)) {
+                rounds.forEachIndexed { i, r ->
+                    item(key = "round-$i") { SectionTitle(r.round ?: "Vòng đấu", trailing = { Text(Fmt.shortDateOf(r.fixtures.firstOrNull()?.kickoffAt), style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(end = 8.dp)) }) }
+                    items(r.fixtures, key = { it.id }) { f -> FixtureRow(f, onClick = { onFixture(f.id) }, showDate = true) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StandingsTable(state: UiState<StandingsResponse>, onTeam: (Long) -> Unit, onRetry: () -> Unit) {
+    when (state) {
+        UiState.Loading -> LoadingView()
+        is UiState.Error -> ErrorView(state.message, onRetry)
+        is UiState.Success -> {
+            val d = state.data
+            if (!d.available) {
+                EmptyView(
+                    title = if (d.reason == "format") "Giải đấu không có bảng xếp hạng" else "Chưa có dữ liệu bảng xếp hạng",
+                    message = if (d.reason == "format") "Thể thức loại trực tiếp không dùng bảng điểm." else "Nguồn dữ liệu chưa cung cấp bảng xếp hạng cho mùa giải này.",
+                )
+                return
+            }
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+                d.groups.forEach { g ->
+                    if (g.name.isNotBlank()) item(key = "g-${g.name}") { SectionTitle(g.name) }
+                    item(key = "h-${g.name}") { HeaderRow() }
+                    items(g.rows, key = { "${g.name}-${it.team.id}" }) { r -> StandingLine(r, onTeam) }
+                }
+                item {
+                    Text(
+                        "Tr: số trận • T/H/B: thắng/hòa/bại • HS: hiệu số • Đ: điểm",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(16.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+private val COL = 30.dp
+
+@Composable
+private fun HeaderRow() {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Cell("#", 28.dp)
+        Text("Đội", style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
+        listOf("Tr", "T", "H", "B", "HS", "Đ").forEach { Cell(it, COL, bold = it == "Đ") }
+    }
+    HorizontalDivider()
+}
+
+@Composable
+private fun StandingLine(r: StandingRow, onTeam: (Long) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable { onTeam(r.team.id) }.padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Cell(r.rank.toString(), 28.dp)
+        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TeamCrest(r.team.name, r.team.logoUrl, size = 20.dp, shortName = r.team.shortName)
+            Text(r.team.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Cell(r.played.toString(), COL)
+        Cell(r.win.toString(), COL)
+        Cell(r.draw.toString(), COL)
+        Cell(r.lose.toString(), COL)
+        Cell(if (r.goalDiff > 0) "+${r.goalDiff}" else r.goalDiff.toString(), COL)
+        Cell(r.points.toString(), COL, bold = true)
+    }
+}
+
+@Composable
+private fun Cell(text: String, width: Dp, bold: Boolean = false) {
+    Text(
+        text,
+        modifier = Modifier.width(width),
+        textAlign = TextAlign.Center,
+        style = MaterialTheme.typography.bodyMedium,
+        fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal,
+    )
+}

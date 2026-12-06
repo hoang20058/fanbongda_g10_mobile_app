@@ -1,0 +1,33 @@
+# Backend
+backend/node_modules/
+backend/dist/
+backend/*.service-account.json
+**/.env
+**/.env.*
+!**/.env.example
+**/*service-account*.json
+**/*firebase-adminsdk*.json
+**/*.pem
+**/*.key
+**/*.p12
+**/*.jks
+**/*.keystore
+
+# Android
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/.idea/
+android/*.iml
+android/app/google-services.json
+**/google-services.json
+**/local.properties
+**/.idea/
+**/.kotlin/
+**/*.iml
+**/*.apk
+**/*.aab
+**/*.log
+/reports/
+.DS_Store
