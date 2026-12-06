@@ -32,10 +32,13 @@ object AbsenceReason {
         "suspended" to "Treo giò",
         "suspension" to "Treo giò",
         "red card" to "Treo giò do thẻ đỏ",
+        "red card suspension" to "Treo giò do thẻ đỏ",
         "yellow cards" to "Treo giò do tích lũy thẻ vàng",
+        "yellow card suspension" to "Treo giò do tích lũy thẻ vàng",
         "rest" to "Được cho nghỉ",
         "rested" to "Được cho nghỉ",
         "international duty" to "Làm nhiệm vụ cùng đội tuyển quốc gia",
+        "national team" to "Làm nhiệm vụ cùng đội tuyển quốc gia",
         "personal reasons" to "Lý do cá nhân",
         "not in squad" to "Không có tên trong danh sách đăng ký",
         "lack of fitness" to "Chưa đủ thể lực",
@@ -47,7 +50,7 @@ object AbsenceReason {
     fun display(raw: String?): String {
         val reason = raw?.trim().orEmpty()
         if (reason.isEmpty()) return "Chưa rõ lý do"
-        val key = reason.lowercase(Locale.ROOT)
+        val key = reason.lowercase(Locale.ROOT).replace('_', ' ')
         return translations[key]
             ?: matchBan.matchEntire(key)?.groupValues?.get(1)?.let { "Treo giò $it trận" }
             ?: reason

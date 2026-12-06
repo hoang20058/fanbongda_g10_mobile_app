@@ -6,7 +6,8 @@
  * Quy ước BR02: `null` = nguồn không cung cấp / chưa có dữ liệu; KHÔNG thay bằng 0.
  */
 
-export type ProviderName = 'replay' | 'api-football';
+export type ProviderName = 'replay' | 'api-football' | 'pitchapi';
+export const PITCHAPI_DETAIL_VERSION = 1;
 export type StatusGroup = 'scheduled' | 'live' | 'finished' | 'postponed' | 'cancelled';
 export type NotificationType = 'pre_match' | 'kickoff' | 'goal' | 'red_card' | 'full_time';
 
@@ -119,6 +120,7 @@ export interface NLineupPlayer {
   number: number | null;
   position: string | null;
   grid?: string | null;
+  photoUrl?: string | null;
 }
 
 export interface NLineup {
@@ -135,6 +137,8 @@ export interface NFixtureAbsence {
   name: string;
   reason: string | null;
   questionable: boolean;
+  number?: number | null;
+  position?: string | null;
 }
 
 /** FR09: thống kê cầu thủ trong trận. rating = null khi nguồn không chấm điểm (không phải 0 — BR02). */
@@ -157,6 +161,7 @@ export interface NPlayerMatchStat {
   saves: number | null;
   yellow: number | null;
   red: number | null;
+  photoUrl?: string | null;
 }
 
 /**
@@ -197,6 +202,9 @@ export interface NFixtureDetail {
   /** null/không có = nguồn không cung cấp tọa độ cú sút (FR19 không hiển thị bản đồ) */
   shots?: NShot[] | null;
   heatmaps?: NPlayerHeatmap[] | null;
+  /** Dữ liệu nguồn phụ có thể cập nhật điểm số mà không thay thế timeline. */
+  source?: 'pitchapi' | 'soccer-data';
+  formatVersion?: number;
 }
 
 /** FR13: dự đoán do nguồn cung cấp (chỉ hiển thị phần trăm khi nguồn có endpoint dự đoán rõ ràng). */
@@ -225,6 +233,7 @@ export interface NStandingRow {
 
 export interface FootballProvider {
   readonly name: ProviderName;
+  readonly quotaRemaining?: number | null;
   /** Loại thông báo mà nguồn có dữ liệu để hỗ trợ (FR03: chỉ hiển thị tùy chọn nguồn hỗ trợ). */
   supportedNotificationTypes(): NotificationType[];
   listCompetitions(): Promise<NCompetition[]>;
@@ -234,6 +243,7 @@ export interface FootballProvider {
   /** Lấy chi tiết nhiều trận trong một lần gọi nếu nguồn cho phép (tiết kiệm hạn mức). */
   getFixtureDetails(providerIds: string[]): Promise<NFixtureDetail[]>;
   getFixtureAbsences?(fixtureProviderId: string): Promise<NFixtureAbsence[] | null>;
+  getPlayerProfile?(playerProviderId: string): Promise<Pick<NPlayer, 'number' | 'position' | 'nationality'> & { photoUrl: string | null } | null>;
   /** null = thể thức hoặc nguồn không hỗ trợ bảng xếp hạng */
   getStandings(competitionProviderId: string, seasonYear: number): Promise<NStandingRow[] | null>;
   getSquad(teamProviderId: string): Promise<NPlayer[] | null>;

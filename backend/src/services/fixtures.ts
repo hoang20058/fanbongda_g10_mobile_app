@@ -156,7 +156,7 @@ export async function fixtureDetail(id: number): Promise<FixtureDetailDTO | null
   // Liên kết cầu thủ trong đội hình với trang cầu thủ (FR09) qua mã nhà cung cấp
   const providerIds = lineupRows.flatMap((l) => [...(l.start_xi ?? []), ...(l.substitutes ?? [])].map((p: any) => p.providerId).filter(Boolean));
   const idRows = providerIds.length
-    ? await query<{ id: number; provider_id: string; position: string | null }>('SELECT id, provider_id, position FROM players WHERE provider = $1 AND provider_id = ANY($2::text[])', [r.provider, providerIds])
+    ? await query<{ id: number; provider_id: string; position: string | null; photo_url: string | null }>('SELECT id, provider_id, position, photo_url FROM players WHERE provider = $1 AND provider_id = ANY($2::text[])', [r.provider, providerIds])
     : [];
   const profiles = new Map(idRows.map((x) => [x.provider_id, x]));
   const mapPlayer = (p: any): LineupPlayerDTO => ({
@@ -166,7 +166,7 @@ export async function fixtureDetail(id: number): Promise<FixtureDetailDTO | null
     playerId: profiles.get(p.providerId)?.id ?? null,
     playerKey: p.providerId ? `p:${p.providerId}` : `n:${foldVi(p.name)}`,
     grid: p.grid ?? null,
-    photoUrl: playerPhotoUrl(r.provider, p.providerId),
+    photoUrl: p.photoUrl ?? profiles.get(p.providerId)?.photo_url ?? playerPhotoUrl(r.provider, p.providerId),
   });
   const lineupFor = (teamId: number): LineupDTO | null => {
     const l = lineupRows.find((x) => x.team_id === teamId);

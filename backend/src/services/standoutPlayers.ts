@@ -9,6 +9,7 @@ interface StandoutRow {
   position: string | null;
   provider: string;
   provider_id: string | null;
+  photo_url: string | null;
   team_id: number;
   team_name: string;
   apps: number;
@@ -45,7 +46,7 @@ export async function standoutPlayers(scope: { teamId: number } | { seasonId: nu
        COALESCE(l.number, CASE WHEN p.team_id = l.team_id THEN p.number END) AS number,
        COALESCE(l.position, p.position) AS position, l.provider,
        COALESCE(p.provider_id, CASE WHEN l.player_key LIKE 'p:%' THEN substring(l.player_key FROM 3) END) AS provider_id,
-       l.team_id, l.team_name, a.apps, a.goals, a.assists, a.avg_rating, a.rated, a.rating_source
+       p.photo_url, l.team_id, l.team_name, a.apps, a.goals, a.assists, a.avg_rating, a.rated, a.rating_source
      FROM totals a JOIN latest l USING (team_id, player_key)
      LEFT JOIN players p ON p.provider = l.provider AND p.provider_id = CASE
        WHEN l.player_key LIKE 'p:%' THEN substring(l.player_key FROM 3) END
@@ -60,7 +61,7 @@ export async function standoutPlayers(scope: { teamId: number } | { seasonId: nu
   const rated = best('avg_rating', (r) => r.avg_rating !== null && r.rated >= minRated);
   const player = (r: StandoutRow) => ({
     id: r.player_id, name: r.name, number: r.number, position: r.position,
-    photoUrl: playerPhotoUrl(r.provider, r.provider_id), teamId: r.team_id, teamName: r.team_name,
+    photoUrl: r.photo_url ?? playerPhotoUrl(r.provider, r.provider_id), teamId: r.team_id, teamName: r.team_name,
   });
   return [
     ...(scorer ? [{ category: 'goals', label: 'Ghi bàn nhiều nhất', player: player(scorer), value: scorer.goals, detail: `${scorer.goals} bàn sau ${scorer.apps} trận`, source: null }] : []),

@@ -9,7 +9,7 @@ import { config } from '../config.js';
 import { query, queryOne } from '../db/pool.js';
 import { fcmEnabled } from '../notifications/fcm.js';
 import { newsStatus } from '../news/newsService.js';
-import { getProvider } from '../providers/index.js';
+import { dataModeLabel, getProvider } from '../providers/index.js';
 import { ReplayProvider } from '../providers/replay/replayProvider.js';
 import { providerHealth } from '../sync/health.js';
 import { resetReplay, syncSchedule, workerStats } from '../sync/worker.js';
@@ -31,6 +31,7 @@ adminRouter.get('/status', async (_req, res) => {
   const p = getProvider();
   res.json({
     dataMode: config.dataMode,
+    dataModeLabel: dataModeLabel(),
     replay: p instanceof ReplayProvider ? { anchor: new Date(p.anchorMs).toISOString(), speed: config.replaySpeed } : null,
     provider: {
       lastSuccessAt: providerHealth.lastSuccessAt,

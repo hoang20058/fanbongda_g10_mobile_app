@@ -23,7 +23,7 @@ async function loadAbsences(providerFixtureId: string, finished: boolean): Promi
   const request = (async () => {
     try {
       const items = await load(providerFixtureId);
-      await cache.setJson(key, { items }, finished ? 86_400 : 14_400);
+      await cache.setJson(key, { items }, finished ? 86_400 : items === null ? 300 : 14_400);
       return items;
     } catch (error) {
       if (error instanceof QuotaExceededError) providerHealth.quotaExhausted(error.message);
@@ -57,8 +57,8 @@ export async function fixtureAbsences(fixtureId: number) {
       : [],
   ))];
   const profiles = playerIds.length
-    ? await query<{ id: number | null; provider_id: string; position: string | null; source_team: number | null; source_number: number | null }>(
-      `SELECT p.id, source.provider_id, COALESCE(recent.position, p.position) AS position,
+    ? await query<{ id: number | null; provider_id: string; photo_url: string | null; position: string | null; source_team: number | null; source_number: number | null }>(
+      `SELECT p.id, p.photo_url, source.provider_id, COALESCE(recent.position, p.position) AS position,
               COALESCE(recent.team_id, CASE WHEN f.status_group = 'scheduled' THEN p.team_id END) AS source_team,
               COALESCE(recent.number, CASE WHEN f.status_group = 'scheduled' AND (recent.team_id IS NULL OR recent.team_id = p.team_id) THEN p.number END) AS source_number
        FROM unnest($2::text[]) AS source(provider_id)
@@ -86,9 +86,9 @@ export async function fixtureAbsences(fixtureId: number) {
         playerKey: item.playerProviderId ? `p:${item.playerProviderId}` : `n:${foldVi(item.name)}`,
         name: item.name,
         playerId: profile?.id ?? null,
-        photoUrl: playerPhotoUrl(provider.name, item.playerProviderId),
-        number: sameTeam ? profile?.source_number ?? null : null,
-      position: profile?.position ?? null,
+        photoUrl: profile?.photo_url ?? playerPhotoUrl(provider.name, item.playerProviderId),
+        number: (sameTeam ? profile?.source_number : null) ?? item.number ?? null,
+        position: profile?.position ?? item.position ?? null,
         reason: item.reason,
         questionable: item.questionable,
       };

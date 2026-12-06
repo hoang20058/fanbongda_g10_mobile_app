@@ -1,8 +1,8 @@
 const requested = process.argv[2];
 const archive = requested === 'archive';
 const mode = archive ? 'api-football' : requested;
-if (mode !== 'replay' && mode !== 'api-football') {
-  console.error('Chọn chế độ: npm run demo:real, npm run demo:archive hoặc npm run demo:mock');
+if (!['replay', 'api-football', 'pitchapi'].includes(mode)) {
+  console.error('Chọn chế độ: npm run demo:real, npm run demo:legacy, npm run demo:archive hoặc npm run demo:mock');
   process.exit(1);
 }
 
@@ -26,8 +26,10 @@ if (archive) {
   console.log(`[demo] Đồng hồ mùa cũ: ${process.env.FAN_ARCHIVE_TIME} ICT, ×${process.env.FAN_ARCHIVE_SPEED}`);
 } else if (mode === 'replay') {
   console.log('[demo] Dữ liệu mô phỏng dành cho kiểm thử');
+} else if (mode === 'pitchapi') {
+  console.log('[demo] PitchAPI · dự phòng Soccer Data');
 } else {
-  console.log('[demo] API-Football');
+  console.log('[demo] API-Football (nguồn cũ)');
 }
 
 await import('../src/index.ts');

@@ -36,16 +36,16 @@ interface ApiService {
     suspend fun competitions(): CompetitionsResponse
 
     @GET("api/competitions/{id}")
-    suspend fun competition(@Path("id") id: Long): CompetitionDetailResponse
+    suspend fun competition(@Path("id") id: Long, @Query("seasonId") seasonId: Long? = null): CompetitionDetailResponse
 
     @GET("api/competitions/{id}/standout")
-    suspend fun competitionStandout(@Path("id") id: Long): StandoutResponse
+    suspend fun competitionStandout(@Path("id") id: Long, @Query("seasonId") seasonId: Long? = null): StandoutResponse
 
     @GET("api/competitions/{id}/fixtures")
-    suspend fun competitionFixtures(@Path("id") id: Long): CompetitionFixturesResponse
+    suspend fun competitionFixtures(@Path("id") id: Long, @Query("seasonId") seasonId: Long? = null): CompetitionFixturesResponse
 
     @GET("api/competitions/{id}/standings")
-    suspend fun standings(@Path("id") id: Long): StandingsResponse
+    suspend fun standings(@Path("id") id: Long, @Query("seasonId") seasonId: Long? = null): StandingsResponse
 
     @GET("api/teams/{id}")
     suspend fun team(@Path("id") id: Long): TeamResponse

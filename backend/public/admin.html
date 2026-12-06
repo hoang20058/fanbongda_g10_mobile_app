@@ -81,7 +81,7 @@
   async function loadStatus() {
     const s = await api('/api/admin/status');
     const rows = [
-      ['Chế độ dữ liệu', s.dataMode === 'replay' ? 'Dữ liệu mô phỏng (phát lại)' : 'API-Football'],
+      ['Chế độ dữ liệu', s.dataModeLabel ?? s.dataMode],
       ['Mốc phát lại', s.replay ? s.replay.anchor + ' (tốc độ x' + s.replay.speed + ')' : '—'],
       ['Lần gọi nguồn thành công', s.provider.lastSuccessAt],
       ['Lỗi gần nhất', s.provider.lastError ? s.provider.lastErrorAt + ' — ' + s.provider.lastError : '—'],

@@ -42,7 +42,7 @@ meRouter.get('/follows', async (req, res) => {
     [req.user!.id, currentProvider()],
   );
   const players = await query<any>(
-    `SELECT p.id, p.name, p.position, p.number, p.provider, p.provider_id, t.id AS team_id, t.name AS team_name FROM follows f JOIN players p ON p.id = f.target_id
+    `SELECT p.id, p.name, p.position, p.number, p.provider, p.provider_id, p.photo_url, t.id AS team_id, t.name AS team_name FROM follows f JOIN players p ON p.id = f.target_id
      LEFT JOIN teams t ON t.id = p.team_id
      WHERE f.user_id = $1 AND f.target_type = 'player' AND p.provider = $2 ORDER BY f.created_at`,
     [req.user!.id, currentProvider()],

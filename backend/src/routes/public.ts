@@ -112,7 +112,7 @@ publicRouter.get('/fixtures/:id', async (req, res) => {
     [id],
   );
   if (!head) throw new HttpError(404, 'not_found', 'Không tìm thấy trận đấu');
-  if (!archiveDemoEnabled() && !head.has_detail && head.status_group !== 'scheduled') {
+  if (!archiveDemoEnabled() && (!head.has_detail || currentProvider() === 'pitchapi') && head.status_group !== 'scheduled') {
     await Promise.race([fetchDetailNow(id), new Promise((r) => setTimeout(r, 5000))]);
   }
   const fresh = await queryOne<{ data_version: number }>('SELECT data_version FROM fixtures WHERE id = $1', [id]);
@@ -152,15 +152,24 @@ publicRouter.get('/fixtures/:id/analysis', async (req, res) => {
 });
 
 // ------------------------------------------------------------------ FR08: giải đấu
-async function competitionRow(id: number) {
+function requestedSeason(raw: unknown) {
+  if (raw === undefined) return null;
+  const result = idParam.safeParse(raw);
+  if (typeof raw !== 'string' || !result.success) throw new HttpError(400, 'bad_season', 'Mã mùa giải không hợp lệ');
+  return result.data;
+}
+
+async function competitionRow(id: number, seasonId: number | null) {
   const c = await queryOne<any>(
     `SELECT c.*, s.id AS season_id, s.label AS season_label, s.year AS season_year, s.start_date, s.end_date
      FROM competitions c
-     LEFT JOIN LATERAL (SELECT * FROM seasons WHERE competition_id = c.id ORDER BY is_current DESC, year DESC LIMIT 1) s ON TRUE
+     LEFT JOIN LATERAL (SELECT * FROM seasons WHERE competition_id = c.id AND ($3::bigint IS NULL OR id = $3)
+                        ORDER BY is_current DESC, year DESC LIMIT 1) s ON TRUE
      WHERE c.id = $1 AND c.provider = $2`,
-    [id, currentProvider()],
+    [id, currentProvider(), seasonId],
   );
   if (!c) throw new HttpError(404, 'not_found', 'Không tìm thấy giải đấu');
+  if (seasonId !== null && !c.season_id) throw new HttpError(404, 'season_not_found', 'Không tìm thấy mùa này trong giải đấu');
   return c;
 }
 
@@ -173,16 +182,14 @@ function competitionDTO(c: any) {
     logoUrl: c.logo_url,
     hasStandings: c.has_standings,
     supported: c.supported,
-    season: c.season_id
-      ? {
-          id: c.season_id,
-          label: c.season_label,
-          year: c.season_year,
-          startDate: c.start_date ? new Date(c.start_date).toISOString().slice(0, 10) : null,
-          endDate: c.end_date ? new Date(c.end_date).toISOString().slice(0, 10) : null,
-        }
-      : null,
+    season: c.season_id ? seasonDTO({ id: c.season_id, label: c.season_label, year: c.season_year, start_date: c.start_date, end_date: c.end_date }) : null,
   };
+}
+
+function seasonDTO(s: { id: number; label: string; year: number; start_date: Date | null; end_date: Date | null }) {
+  return { id: s.id, label: s.label, year: s.year,
+    startDate: s.start_date ? new Date(s.start_date).toISOString().slice(0, 10) : null,
+    endDate: s.end_date ? new Date(s.end_date).toISOString().slice(0, 10) : null };
 }
 
 publicRouter.get('/competitions', async (_req, res) => {
@@ -197,7 +204,10 @@ publicRouter.get('/competitions', async (_req, res) => {
 });
 
 publicRouter.get('/competitions/:id', async (req, res) => {
-  const c = await competitionRow(parseId(req.params.id));
+  const c = await competitionRow(parseId(req.params.id), requestedSeason(req.query.seasonId));
+  const seasons = await query<Parameters<typeof seasonDTO>[0]>(
+    'SELECT id, label, year, start_date, end_date FROM seasons WHERE competition_id = $1 ORDER BY is_current DESC, year DESC LIMIT 2', [c.id],
+  );
   const teams = c.season_id
     ? await query<any>(
         `SELECT t.id, t.name, t.short_name, t.logo_url FROM season_teams st JOIN teams t ON t.id = st.team_id
@@ -207,33 +217,36 @@ publicRouter.get('/competitions/:id', async (req, res) => {
     : [];
   res.json({
     competition: competitionDTO(c),
+    seasons: seasons.map(seasonDTO),
     teams: teams.map((t) => ({ id: t.id, name: t.name, shortName: t.short_name, logoUrl: t.logo_url })),
   });
 });
 
 publicRouter.get('/competitions/:id/fixtures', async (req, res) => {
-  const c = await competitionRow(parseId(req.params.id));
+  const c = await competitionRow(parseId(req.params.id), requestedSeason(req.query.seasonId));
   const list = c.season_id ? await summaries('f.season_id = $1', [c.season_id], 'f.kickoff_at ASC, f.id ASC', 1000) : [];
-  const rounds: { round: string | null; fixtures: typeof list }[] = [];
+  const rounds = new Map<string, { round: string | null; fixtures: typeof list }>();
   const asOf = archiveNow();
   for (const fx of list) {
-    let r = rounds.find((x) => x.round === fx.round);
+    // Lịch PitchAPI có thể chỉ có ngày đá. Nhóm theo ngày để mở đúng đoạn lịch hiện tại.
+    const key = c.provider === 'pitchapi' ? fx.kickoffAt.slice(0, 10) : fx.round ?? '';
+    let r = rounds.get(key);
     if (!r) {
-      r = { round: fx.round, fixtures: [] };
-      rounds.push(r);
+      r = { round: c.provider === 'pitchapi' ? null : fx.round, fixtures: [] };
+      rounds.set(key, r);
     }
     r.fixtures.push(archiveSummary(fx, asOf));
   }
-  res.json({ season: competitionDTO(c).season, rounds });
+  res.json({ season: competitionDTO(c).season, rounds: [...rounds.values()] });
 });
 
 publicRouter.get('/competitions/:id/standout', async (req, res) => {
-  const c = await competitionRow(parseId(req.params.id));
+  const c = await competitionRow(parseId(req.params.id), requestedSeason(req.query.seasonId));
   res.json({ items: c.season_id ? await standoutPlayers({ seasonId: c.season_id }) : [] });
 });
 
 publicRouter.get('/competitions/:id/standings', async (req, res) => {
-  const c = await competitionRow(parseId(req.params.id));
+  const c = await competitionRow(parseId(req.params.id), requestedSeason(req.query.seasonId));
   if (!c.has_standings) return res.json({ available: false, reason: 'format', groups: [], updatedAt: null });
   const rows = c.season_id
     ? await query<any>(
@@ -350,7 +363,7 @@ publicRouter.get('/search', async (req, res) => {
   );
   // FR05 (P1): tìm cầu thủ
   const players = await query<any>(
-    `SELECT p.id, p.name, p.position, p.number, p.provider, p.provider_id, t.id AS team_id, t.name AS team_name FROM players p
+    `SELECT p.id, p.name, p.position, p.number, p.provider, p.provider_id, p.photo_url, t.id AS team_id, t.name AS team_name FROM players p
      LEFT JOIN teams t ON t.id = p.team_id WHERE p.provider = $1 AND p.search_name LIKE $2 ORDER BY p.name LIMIT 20`,
     [currentProvider(), term],
   );

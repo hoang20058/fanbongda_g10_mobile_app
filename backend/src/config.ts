@@ -1,4 +1,13 @@
-import 'dotenv/config';
+import dotenv from 'dotenv';
+
+const processMode = process.env.DATA_MODE?.trim();
+if (!processMode || processMode === 'pitchapi') {
+  dotenv.config({ path: '.env.providers', quiet: true });
+}
+// Có thể đặt DATA_MODE trong shell hoặc .env.providers để chọn chế độ tường minh.
+// Key PitchAPI tại đây ưu tiên luồng thật, kể cả trên máy còn DATA_MODE cũ trong .env.
+const preferredMode = process.env.DATA_MODE?.trim() || (process.env.PITCHAPI_KEY?.trim() ? 'pitchapi' : undefined);
+dotenv.config({ path: process.env.DOTENV_CONFIG_PATH || '.env', quiet: true });
 
 function int(name: string, def: number): number {
   const raw = process.env[name];
@@ -12,7 +21,7 @@ function str(name: string, def = ''): string {
   return raw === undefined ? def : raw.trim();
 }
 
-export type DataMode = 'replay' | 'api-football';
+export type DataMode = 'replay' | 'api-football' | 'pitchapi';
 
 export interface LeagueConfig {
   leagueId: number;
@@ -52,7 +61,8 @@ function parseFeeds(raw: string): NewsFeed[] {
 /** Nguồn tin mặc định khi dùng dữ liệu thật (RSS công khai của báo — chỉ lấy tiêu đề, tóm tắt và đường dẫn). */
 const DEFAULT_NEWS_FEEDS = 'VnExpress Thể thao|https://vnexpress.net/rss/the-thao.rss,BBC Sport Football|https://feeds.bbci.co.uk/sport/football/rss.xml';
 
-const mode = str('DATA_MODE', 'replay') === 'api-football' ? 'api-football' : 'replay';
+const requestedMode = preferredMode || str('DATA_MODE', 'pitchapi');
+const mode: DataMode = requestedMode === 'replay' || requestedMode === 'api-football' ? requestedMode : 'pitchapi';
 
 export const config = {
   port: int('PORT', 3000),
@@ -67,6 +77,12 @@ export const config = {
     baseUrl: str('APIFOOTBALL_BASE_URL', 'https://v3.football.api-sports.io'),
     leagues: parseLeagues(str('APIFOOTBALL_LEAGUES', '340:2026')),
   },
+  pitchApi: {
+    key: str('PITCHAPI_KEY'),
+  },
+  soccerData: {
+    key: str('SOCCER_DATA_KEY'),
+  },
   pollLiveSeconds: Math.max(2, int('POLL_LIVE_SECONDS', mode === 'replay' ? 3 : 60)),
   pollScheduleSeconds: Math.max(10, int('POLL_SCHEDULE_SECONDS', mode === 'replay' ? 30 : 1800)),
   llm: {
@@ -80,7 +96,7 @@ export const config = {
   news: {
     // Bỏ trống = mặc định theo chế độ (dữ liệu thật: VnExpress + BBC Sport; phát lại: chỉ bản tin mô phỏng); "off" = tắt
     feeds: parseFeeds(
-      str('NEWS_FEEDS') === '' ? (mode === 'api-football' ? DEFAULT_NEWS_FEEDS : '') : str('NEWS_FEEDS').toLowerCase() === 'off' ? '' : str('NEWS_FEEDS'),
+      str('NEWS_FEEDS') === '' ? (mode !== 'replay' ? DEFAULT_NEWS_FEEDS : '') : str('NEWS_FEEDS').toLowerCase() === 'off' ? '' : str('NEWS_FEEDS'),
     ),
     pollSeconds: Math.max(15, int('NEWS_POLL_SECONDS', mode === 'replay' ? 30 : 900)),
     timeoutMs: int('NEWS_TIMEOUT_MS', 10_000),

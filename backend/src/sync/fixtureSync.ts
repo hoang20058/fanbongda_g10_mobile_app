@@ -113,6 +113,10 @@ export async function upsertCompetition(
     [provider, c.providerId, c.name, foldVi(c.name), c.country, c.type, c.logoUrl, c.hasStandings],
   );
   const seasonIds = new Map<number, number>();
+  const current = c.seasons.find((s) => s.current);
+  if (provider === 'pitchapi' && current) {
+    await query('UPDATE seasons SET is_current = FALSE WHERE competition_id = $1 AND year <> $2 AND is_current', [comp!.id, current.year]);
+  }
   for (const s of c.seasons) {
     const row = await queryOne<{ id: number }>(
       `INSERT INTO seasons (competition_id, year, label, start_date, end_date, is_current)
@@ -319,6 +323,8 @@ function snapshotHash(d: NFixtureDetail, events: IncomingEvent[] | null): string
       p: d.players ?? null,
       sh: d.shots ?? null,
       hm: d.heatmaps ?? null,
+      source: d.source ?? null,
+      ...(d.formatVersion === undefined ? {} : { formatVersion: d.formatVersion }),
     }),
   );
 }
@@ -390,13 +396,18 @@ export async function applyFixtureDetail(
            kickoff_at=$2, round=$3, status_code=$4, status_group=$5, elapsed=$6, elapsed_extra=$7,
          home_goals=$8, away_goals=$9, ht_home=$10, ht_away=$11, ft_home=$12, ft_away=$13,
          venue_name=COALESCE($14, venue_name), venue_city=COALESCE($15, venue_city), referee=COALESCE($16, referee),
-         data_version=$17, snapshot_hash=$18, has_detail=TRUE,
-         stats_available = $19, lineups_available = $20, synced_at=now(), changed_at=now()
+         data_version=$17, snapshot_hash=$18, has_detail=has_detail OR $21,
+         stats_available = COALESCE($19, stats_available), lineups_available = COALESCE($20, lineups_available),
+         detail_format_version = GREATEST(detail_format_version, $22),
+         synced_at=now(), changed_at=now()
        WHERE id=$1`,
       [
         cur.id, f.kickoffAt, f.round, f.statusCode, group, f.elapsed, f.elapsedExtra, f.homeGoals, f.awayGoals,
         f.htHome, f.htAway, f.ftHome, f.ftAway, f.venueName, f.venueCity, f.referee, version, hash,
-        d.stats !== null && d.stats.length > 0, d.lineups !== null && d.lineups.length > 0,
+        d.source && d.stats === null ? null : d.stats !== null && d.stats.length > 0,
+        d.source && d.lineups === null ? null : d.lineups !== null && d.lineups.length > 0,
+        d.source !== 'soccer-data' && (d.source !== 'pitchapi' || d.events !== null || d.lineups !== null),
+        d.formatVersion ?? 0,
       ],
     );
 
@@ -417,6 +428,11 @@ export async function applyFixtureDetail(
       for (const l of d.lineups) {
         const teamId = teamIdOf(l.teamProviderId);
         if (!teamId) continue;
+        if (provider === 'pitchapi') {
+          for (const p of [...l.startXI, ...l.substitutes]) {
+            if (p.providerId) await upsertPitchPlayer(c, teamId, p.providerId, p);
+          }
+        }
         await c.query(
           `INSERT INTO fixture_lineups (fixture_id, team_id, formation, coach, start_xi, substitutes)
            VALUES ($1,$2,$3,$4,$5,$6)
@@ -430,11 +446,15 @@ export async function applyFixtureDetail(
     if (d.players) await savePlayerStats(c, provider, cur.id, d.players, teamIdOf, ratingSource);
 
     // P2 (FR19/FR20): tọa độ chỉ lưu khi nguồn thật sự cung cấp; không có thì giữ NULL = "nguồn không hỗ trợ"
-    const hasCoords = coordsLabel !== null && (Array.isArray(d.shots) || Array.isArray(d.heatmaps));
-    await c.query('UPDATE fixtures SET coords_source = $2 WHERE id = $1', [cur.id, hasCoords ? coordsLabel : null]);
+    const hasShots = Array.isArray(d.shots);
+    const hasHeatmaps = Array.isArray(d.heatmaps);
+    const hasCoords = coordsLabel !== null && (hasShots || hasHeatmaps);
+    if (!d.source || hasCoords) {
+      await c.query('UPDATE fixtures SET coords_source = $2 WHERE id = $1', [cur.id, hasCoords ? coordsLabel : null]);
+    }
     if (hasCoords) {
-      await saveShots(c, cur.id, d.shots ?? [], teamIdOf);
-      await saveHeatmaps(c, cur.id, d.heatmaps ?? [], teamIdOf);
+      if (hasShots || !d.source) await saveShots(c, cur.id, d.shots ?? [], teamIdOf);
+      if (hasHeatmaps || !d.source) await saveHeatmaps(c, cur.id, d.heatmaps ?? [], teamIdOf);
     }
     return base;
   });
@@ -490,6 +510,22 @@ export function playerKeyOf(providerId: string | null | undefined, name: string)
   return providerId ? `p:${providerId}` : `n:${foldVi(name)}`;
 }
 
+async function upsertPitchPlayer(
+  c: pg.PoolClient, teamId: number, providerId: string,
+  p: { name: string; number: number | null; position: string | null; photoUrl?: string | null },
+) {
+  return (await queryOne<{ id: number }>(
+    `INSERT INTO players (provider, provider_id, team_id, name, search_name, number, position, photo_url)
+     VALUES ('pitchapi',$1,$2,$3,$4,$5,$6,$7)
+     ON CONFLICT (provider, provider_id) DO UPDATE SET
+       number = COALESCE(players.number, EXCLUDED.number),
+       photo_url = COALESCE(EXCLUDED.photo_url, players.photo_url),
+       position = COALESCE(players.position, EXCLUDED.position)
+     RETURNING id`,
+    [providerId, teamId, p.name, foldVi(p.name), p.number, p.position, p.photoUrl ?? null], c,
+  ))?.id ?? null;
+}
+
 /** FR09: lưu thống kê cầu thủ; rating NULL giữ nguyên là "chưa có điểm", nguồn điểm được ghi kèm. */
 async function savePlayerStats(
   c: pg.PoolClient,
@@ -503,7 +539,9 @@ async function savePlayerStats(
     const teamId = teamIdOf(p.teamProviderId);
     if (!teamId) continue;
     let playerId: number | null = null;
-    if (p.playerProviderId) {
+    if (p.playerProviderId && provider === 'pitchapi') {
+      playerId = await upsertPitchPlayer(c, teamId, p.playerProviderId, p);
+    } else if (p.playerProviderId) {
       playerId = (await queryOne<{ id: number }>('SELECT id FROM players WHERE provider=$1 AND provider_id=$2', [provider, p.playerProviderId], c))?.id ?? null;
     }
     if (!playerId) {

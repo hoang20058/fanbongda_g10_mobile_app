@@ -5,6 +5,7 @@ backend/*.service-account.json
 **/.env
 **/.env.*
 !**/.env.example
+!**/.env.providers.example
 **/*service-account*.json
 **/*firebase-adminsdk*.json
 **/*.pem

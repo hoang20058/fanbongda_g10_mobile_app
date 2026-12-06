@@ -3,7 +3,8 @@ import { currentProvider } from './fixtures.js';
 
 /** Mốc xem lịch cho bộ dữ liệu chỉ gồm mùa cũ. Giờ máy chủ vẫn là giờ thực. */
 export async function archivedCalendar() {
-  if (currentProvider() !== 'api-football') return null;
+  const provider = currentProvider();
+  if (provider === 'replay') return null;
   const row = await queryOne<{ kickoff_at: Date; season_label: string; competition_name: string }>(
     `WITH supported_seasons AS (
        SELECT s.id, s.label, s.end_date, c.name
@@ -22,7 +23,7 @@ export async function archivedCalendar() {
          )
        )
      ORDER BY f.kickoff_at DESC, f.id DESC LIMIT 1`,
-    [currentProvider()],
+    [provider],
   );
   return row ? {
     anchorAt: row.kickoff_at.toISOString(),

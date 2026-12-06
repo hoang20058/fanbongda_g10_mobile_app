@@ -1,4 +1,3 @@
-import { config } from '../config.js';
 import { query, queryOne } from '../db/pool.js';
 import { getProvider } from '../providers/index.js';
 import { HttpError } from '../util/log.js';
@@ -13,7 +12,7 @@ const OUTCOMES = ['goal', 'saved', 'blocked', 'off_target'] as const;
 
 export async function pitchData(fixtureId: number) {
   const f = await queryOne<any>(
-    `SELECT f.id, f.status_group, f.coords_source, f.data_version, f.home_team_id, f.away_team_id,
+    `SELECT f.id, f.provider, f.status_group, f.coords_source, f.data_version, f.home_team_id, f.away_team_id,
             th.name AS home_name, th.short_name AS home_short, th.logo_url AS home_logo,
             ta.name AS away_name, ta.short_name AS away_short, ta.logo_url AS away_logo
      FROM fixtures f JOIN teams th ON th.id = f.home_team_id JOIN teams ta ON ta.id = f.away_team_id WHERE f.id = $1`,
@@ -21,7 +20,7 @@ export async function pitchData(fixtureId: number) {
   );
   if (!f) throw new HttpError(404, 'not_found', 'Không tìm thấy trận đấu');
 
-  const providerLabel = getProvider().coordinatesLabel ?? null;
+  const providerLabel = f.coords_source ?? (f.provider === getProvider().name ? getProvider().coordinatesLabel ?? null : null);
   const available = f.coords_source !== null;
   const sideOf = (teamId: number) => (Number(teamId) === Number(f.home_team_id) ? 'home' : 'away');
 
@@ -78,7 +77,7 @@ export async function pitchData(fixtureId: number) {
     version: f.data_version,
     providerSupports: providerLabel !== null,
     available,
-    isSample: available && config.dataMode === 'replay',
+    isSample: available && f.provider === 'replay',
     sourceLabel: f.coords_source ?? providerLabel,
     note,
     home: { id: f.home_team_id, name: f.home_name, shortName: f.home_short, logoUrl: f.home_logo },

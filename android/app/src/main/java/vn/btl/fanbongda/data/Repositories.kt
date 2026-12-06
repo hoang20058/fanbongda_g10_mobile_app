@@ -17,10 +17,10 @@ class FootballRepository(private val api: ApiService) {
     suspend fun headToHead(id: Long) = safeCall { api.headToHead(id) }
     suspend fun analysis(id: Long) = safeCall { api.analysis(id) }
     suspend fun competitions() = safeCall { api.competitions() }
-    suspend fun competition(id: Long) = safeCall { api.competition(id) }
-    suspend fun competitionStandout(id: Long) = safeCall { api.competitionStandout(id) }
-    suspend fun competitionFixtures(id: Long) = safeCall { api.competitionFixtures(id) }
-    suspend fun standings(id: Long) = safeCall { api.standings(id) }
+    suspend fun competition(id: Long, seasonId: Long? = null) = safeCall { api.competition(id, seasonId) }
+    suspend fun competitionStandout(id: Long, seasonId: Long? = null) = safeCall { api.competitionStandout(id, seasonId) }
+    suspend fun competitionFixtures(id: Long, seasonId: Long? = null) = safeCall { api.competitionFixtures(id, seasonId) }
+    suspend fun standings(id: Long, seasonId: Long? = null) = safeCall { api.standings(id, seasonId) }
     suspend fun team(id: Long) = safeCall { api.team(id) }
     suspend fun teamFixtures(id: Long) = safeCall { api.teamFixtures(id) }
     suspend fun search(q: String) = safeCall { api.search(q) }

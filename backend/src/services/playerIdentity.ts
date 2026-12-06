@@ -11,12 +11,13 @@ export function playerIdentity(row: {
   position: string | null;
   provider: string;
   provider_id: string | null;
+  photo_url?: string | null;
   team_id?: number | null;
   team_name?: string | null;
 }) {
   return {
     id: row.id, name: row.name, number: row.number, position: row.position,
-    photoUrl: playerPhotoUrl(row.provider, row.provider_id),
+    photoUrl: row.photo_url ?? playerPhotoUrl(row.provider, row.provider_id),
     teamId: row.team_id ?? null, teamName: row.team_name ?? null,
   };
 }

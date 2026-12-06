@@ -258,7 +258,11 @@ data class CompetitionInfo(
 data class CompetitionsResponse(val items: List<CompetitionInfo> = emptyList())
 
 @Serializable
-data class CompetitionDetailResponse(val competition: CompetitionInfo, val teams: List<TeamRef> = emptyList())
+data class CompetitionDetailResponse(
+    val competition: CompetitionInfo,
+    val teams: List<TeamRef> = emptyList(),
+    val seasons: List<SeasonInfo> = emptyList(),
+)
 
 @Serializable
 data class RoundGroup(val round: String? = null, val fixtures: List<FixtureSummary> = emptyList())

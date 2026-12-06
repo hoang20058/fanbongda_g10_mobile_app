@@ -8,7 +8,7 @@ import { scheduleReminders } from '../notifications/reminders.js';
 import { resetNewsState, syncNews } from '../news/newsService.js';
 import { getProvider } from '../providers/index.js';
 import { ReplayProvider } from '../providers/replay/replayProvider.js';
-import { NFixtureDetail, QuotaExceededError } from '../providers/types.js';
+import { FootballProvider, NFixtureDetail, PITCHAPI_DETAIL_VERSION, QuotaExceededError } from '../providers/types.js';
 import { summaryById } from '../services/fixtures.js';
 import { log } from '../util/log.js';
 import { foldVi } from '../util/text.js';
@@ -31,6 +31,7 @@ import { afterApply } from './pipeline.js';
  */
 
 const compIds = new Map<string, { competitionId: number; seasonIds: Map<number, number>; supported: boolean }>();
+const pendingDetailFetches = new Map<number, Promise<void>>();
 export const workerStats = {
   lastScheduleSyncAt: null as Date | null,
   lastLiveSyncAt: null as Date | null,
@@ -48,13 +49,20 @@ async function guarded<T>(name: string, fn: () => Promise<T>): Promise<T | undef
   try {
     const r = await fn();
     providerHealth.success();
-    if (p.name === 'api-football') providerHealth.quotaRemaining = (p as any).quotaRemaining ?? null;
+    providerHealth.quotaRemaining = p.quotaRemaining ?? null;
     return r;
   } catch (e) {
     if (e instanceof QuotaExceededError) {
       providerHealth.quotaExhausted(e.message);
       log.warn('worker', `${name}: hết hạn mức API — phục vụ dữ liệu đã lưu cho tới ${providerHealth.quotaExhaustedUntil?.toISOString()}`);
     } else {
+      // Hai nguồn mới có backoff riêng. Lỗi tải lịch chính không được khóa lượt cập nhật dự phòng.
+      if (p.name === 'pitchapi') {
+        providerHealth.lastErrorAt = new Date();
+        providerHealth.lastError = (e as Error).message;
+        log.warn('worker', `${name}: ${providerHealth.lastError}`);
+        return undefined;
+      }
       providerHealth.failure((e as Error).message);
       log.error('worker', `${name} lỗi — thử lại sau ${providerHealth.backoffUntil?.toISOString()}`, e);
     }
@@ -99,6 +107,7 @@ export async function syncSchedule(): Promise<void> {
   const p = getProvider();
   await guarded('syncSchedule', async () => {
     const comps = await p.listCompetitions();
+    const seasonTables: { competitionId: string; year: number; seasonId: number; current: boolean }[] = [];
     for (const c of comps) {
       const ref = await upsertCompetition(p.name, c);
       compIds.set(c.providerId, ref);
@@ -108,22 +117,36 @@ export async function syncSchedule(): Promise<void> {
         const teams = await p.listTeams(c.providerId, s.year);
         await upsertSeasonTeams(p.name, seasonId, teams);
         const fixtures = await p.listFixtures(c.providerId, s.year);
-        let changedCount = 0;
+        let listChanged = false;
         for (const f of fixtures) {
+          if (p.name === 'pitchapi') {
+            const existing = await queryOne<{ status_group: string }>(
+              'SELECT status_group FROM fixtures WHERE provider = $1 AND provider_id = $2', [p.name, f.providerId],
+            );
+            // Lịch mùa có thể chậm hơn snapshot live. Worker chi tiết xử lý các chuyển tiếp đang đá và kết thúc.
+            if (existing && (['live', 'finished'].includes(existing.status_group) ||
+                (f.statusCode === 'FT' && Date.parse(f.kickoffAt) > Date.now() - 5 * 3600_000))) continue;
+          }
           const r = await upsertFixtureBasic(p.name, f, ref.competitionId, seasonId);
           if (r.changed && (r.statusTo === 'finished' || r.statusTo === 'cancelled')) await scoreFixture(r.fixtureId);
+          if (r.changed) listChanged = true;
           if (r.changed && !r.inserted) {
-            changedCount++;
             const summary = await summaryById(r.fixtureId);
             if (summary) gateway.broadcastFixture(summary);
           }
         }
-        if (changedCount) await cache.invalidate('fixtures:');
+        if (listChanged) await cache.invalidate('fixtures:');
         if (c.hasStandings) {
-          const rows = await p.getStandings(c.providerId, s.year);
-          if (rows) await replaceStandings(p.name, seasonId, rows);
+          seasonTables.push({ competitionId: c.providerId, year: s.year, seasonId, current: s.current });
         }
       }
+    }
+
+    seasonTables.sort((a, b) => Number(b.current) - Number(a.current));
+    for (const { competitionId, year, seasonId, current } of seasonTables) {
+      if (p.name === 'pitchapi' && !current && await queryOne('SELECT 1 FROM standings WHERE season_id = $1 LIMIT 1', [seasonId])) continue;
+      const rows = await p.getStandings(competitionId, year);
+      if (rows) await replaceStandings(p.name, seasonId, rows);
     }
 
     // Bổ sung tên bỏ dấu cho cầu thủ nhập trước khi có tính năng tìm cầu thủ (FR05 P1)
@@ -141,16 +164,60 @@ export async function syncSchedule(): Promise<void> {
       if (squad) await upsertSquad(p.name, t.id, squad);
     }
 
-    // Bổ sung chi tiết cho trận đã kết thúc (lần đầu nhập → không tạo thông báo)
-    const backfill = await query<{ provider_id: string }>(
-      `SELECT f.provider_id FROM fixtures f JOIN competitions c ON c.id = f.competition_id AND c.supported
-       WHERE f.provider = $1 AND f.status_group = 'finished' AND NOT f.has_detail
-       ORDER BY f.kickoff_at DESC LIMIT $2`,
-      [p.name, p.name === 'replay' ? 300 : 20],
-    );
-    if (backfill.length) await applyDetails(await p.getFixtureDetails(backfill.map((b) => b.provider_id)));
+    if (p.name !== 'pitchapi') await backfillFinishedFixtures(p);
     workerStats.lastScheduleSyncAt = new Date();
   });
+}
+
+// Lần nhập đầu của trận đã kết thúc không tạo thông báo. PitchAPI xử lý nền theo lượt từng mùa.
+async function backfillFinishedFixtures(p: FootballProvider) {
+  const backfill = await query<{ provider_id: string }>(
+      `WITH candidates AS (
+         SELECT f.provider_id, f.kickoff_at, f.last_detail_attempt_at,
+           row_number() OVER (PARTITION BY f.season_id ORDER BY f.last_detail_attempt_at NULLS FIRST, f.kickoff_at DESC) AS season_order
+         FROM fixtures f JOIN competitions c ON c.id = f.competition_id AND c.supported
+         LEFT JOIN seasons s ON s.id = f.season_id
+       WHERE f.provider = $1 AND f.status_group = 'finished'
+         AND (NOT f.has_detail OR ($1 = 'pitchapi' AND f.detail_format_version < $3))
+         AND ($1 <> 'pitchapi' OR f.last_detail_attempt_at IS NULL OR f.last_detail_attempt_at < now() - interval '24 hours')
+         AND ($1 <> 'pitchapi' OR s.id IN (SELECT recent.id FROM seasons recent WHERE recent.competition_id = c.id ORDER BY recent.is_current DESC, recent.year DESC LIMIT 2))
+       ) SELECT provider_id FROM candidates
+       ORDER BY CASE WHEN $1 = 'pitchapi' THEN season_order END, last_detail_attempt_at NULLS FIRST, kickoff_at DESC LIMIT $2`,
+    [p.name, p.name === 'replay' ? 300 : p.name === 'pitchapi' ? 8 : 20, PITCHAPI_DETAIL_VERSION],
+  );
+  if (!backfill.length) return;
+  if (p.name !== 'pitchapi') {
+    await applyDetails(await p.getFixtureDetails(backfill.map((b) => b.provider_id)));
+    return;
+  }
+  for (const { provider_id: id } of backfill) {
+    if (p.quotaRemaining != null && p.quotaRemaining <= 100) break;
+    const claimed = await queryOne(`UPDATE fixtures SET last_detail_attempt_at = now()
+      WHERE provider = $1 AND provider_id = $2 AND detail_format_version < $3
+        AND (last_detail_attempt_at IS NULL OR last_detail_attempt_at < now() - interval '24 hours')
+      RETURNING id`, [p.name, id, PITCHAPI_DETAIL_VERSION]);
+    if (!claimed) continue;
+    await guarded('backfillFixtures', async () => applyDetails(await p.getFixtureDetails([id])));
+  }
+}
+
+/** Hồ sơ được làm giàu từ nguồn theo từng nhóm nhỏ, độc lập với luồng tỉ số trực tiếp. */
+async function syncPlayerProfiles() {
+  const provider = getProvider();
+  if (!provider.getPlayerProfile) return;
+  const rows = await query<{ id: number; provider_id: string }>(
+    `SELECT p.id, p.provider_id FROM players p
+     WHERE p.provider = $1 AND (p.profile_checked_at IS NULL OR p.profile_checked_at < now() - interval '14 days')
+     ORDER BY p.profile_checked_at NULLS FIRST, p.id DESC LIMIT 10`, [provider.name],
+  );
+  for (const player of rows) {
+    // Ưu tiên ngân sách của nguồn cho lịch và tỉ số.
+    if (provider.quotaRemaining != null && provider.quotaRemaining <= 40) break;
+    const info = await provider.getPlayerProfile(player.provider_id);
+    await query(`UPDATE players SET photo_url = COALESCE($2, photo_url), number = COALESCE($3, number),
+      position = COALESCE($4, position), nationality = COALESCE($5, nationality), profile_checked_at = now() WHERE id = $1`,
+    [player.id, info?.photoUrl, info?.number, info?.position, info?.nationality]);
+  }
 }
 
 /** Trận đang/sắp diễn ra: lấy chi tiết theo chu kỳ ngắn, gom nhiều trận một lần gọi. */
@@ -173,14 +240,26 @@ export async function syncLive(): Promise<void> {
   });
 }
 
-/** Lấy chi tiết ngay khi người dùng mở một trận chưa có chi tiết (ví dụ trận cũ). */
-export async function fetchDetailNow(fixtureId: number): Promise<void> {
-  const f = await queryOne<{ provider_id: string; provider: string; has_detail: boolean }>(
-    'SELECT provider_id, provider, has_detail FROM fixtures WHERE id = $1',
-    [fixtureId],
-  );
+/** Bổ sung chi tiết khi mở trận chưa tải hoặc trận PitchAPI lưu bằng định dạng cũ. */
+export function fetchDetailNow(fixtureId: number): Promise<void> {
+  const pending = pendingDetailFetches.get(fixtureId);
+  if (pending) return pending;
+  const request = fetchMissingDetail(fixtureId).finally(() => pendingDetailFetches.delete(fixtureId));
+  pendingDetailFetches.set(fixtureId, request);
+  return request;
+}
+
+async function fetchMissingDetail(fixtureId: number): Promise<void> {
   const p = getProvider();
-  if (!f || f.has_detail || f.provider !== p.name) return;
+  const f = await queryOne<{ provider_id: string }>(p.name === 'pitchapi' ? `
+    UPDATE fixtures SET last_detail_attempt_at = now()
+    WHERE id = $1 AND provider = 'pitchapi' AND status_group <> 'scheduled'
+      AND (NOT has_detail OR (status_group = 'finished' AND detail_format_version < $2))
+      AND (last_detail_attempt_at IS NULL OR last_detail_attempt_at < now() - interval '5 minutes')
+    RETURNING provider_id` : `
+    SELECT provider_id FROM fixtures WHERE id = $1 AND provider = $2 AND NOT has_detail`,
+  [fixtureId, p.name === 'pitchapi' ? PITCHAPI_DETAIL_VERSION : p.name]);
+  if (!f) return;
   await guarded('fetchDetailNow', async () => applyDetails(await p.getFixtureDetails([f.provider_id])));
 }
 
@@ -259,6 +338,13 @@ export async function startWorkers() {
   every('reminders', 30_000, () => scheduleReminders());
   every('outbox', 2_000, () => processOutbox());
   every('news', config.news.pollSeconds * 1000, () => syncNews());
+  const provider = getProvider();
+  if (provider.name === 'pitchapi') {
+    void every('backfillFixtures', config.pollScheduleSeconds * 1000, () => backfillFinishedFixtures(provider))();
+  }
+  if (getProvider().getPlayerProfile) {
+    void every('playerProfiles', 300_000, () => guarded('syncPlayerProfiles', syncPlayerProfiles))();
+  }
   startReactionFlusher();
   void scheduleReminders();
   log.info('worker', `Worker đã chạy (chế độ ${config.dataMode}, chu kỳ trực tiếp ${config.pollLiveSeconds}s)`);

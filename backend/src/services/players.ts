@@ -137,7 +137,7 @@ export async function playerProfile(id: number) {
       number: p.number,
       nationality: p.nationality,
       age: p.age,
-      photoUrl: playerPhotoUrl(p.provider, p.provider_id),
+      photoUrl: p.photo_url ?? playerPhotoUrl(p.provider, p.provider_id),
       team: p.team_id ? { id: p.team_id, name: p.team_name, shortName: p.team_short, logoUrl: p.team_logo } : null,
     },
     season: season.map((s) => ({

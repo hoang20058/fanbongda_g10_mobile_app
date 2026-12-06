@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -47,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -83,11 +85,19 @@ class CompetitionViewModel(private val id: Long, private val c: AppContainer) : 
     val standings: StateFlow<UiState<StandingsResponse>> = _standings.asStateFlow()
     private val _standout = MutableStateFlow<UiState<StandoutResponse>>(UiState.Loading)
     val standout: StateFlow<UiState<StandoutResponse>> = _standout.asStateFlow()
+    private val _selectedSeason = MutableStateFlow<Long?>(null)
+    val selectedSeason = _selectedSeason.asStateFlow()
+    private val _teams = MutableStateFlow<UiState<CompetitionDetailResponse>>(UiState.Loading)
+    val teams = _teams.asStateFlow()
+    private var seasonJob: Job? = null
+    private var standoutJob: Job? = null
 
     fun loadStandout() {
-        viewModelScope.launch {
-            _standout.value = UiState.Loading
-            _standout.value = when (val result = c.football.competitionStandout(id)) {
+        val season = _selectedSeason.value
+        standoutJob?.cancel()
+        _standout.value = UiState.Loading
+        standoutJob = viewModelScope.launch {
+            _standout.value = when (val result = c.football.competitionStandout(id, season)) {
                 is ApiResult.Ok -> UiState.Success(result.data)
                 is ApiResult.Err -> UiState.Error(result.message, result.offline)
             }
@@ -98,7 +108,7 @@ class CompetitionViewModel(private val id: Long, private val c: AppContainer) : 
         load()
         viewModelScope.launch {
             c.liveSocket.fixtureUpdates.collect { update ->
-                if (c.football.meta.value?.archiveDemo == null || update.competition.id != id) return@collect
+                if (update.competition.id != id) return@collect
                 val current = (_fixtures.value as? UiState.Success)?.data ?: return@collect
                 _fixtures.value = UiState.Success(current.copy(rounds = current.rounds.map { round ->
                     if (round.fixtures.none { it.id == update.id }) round
@@ -109,23 +119,53 @@ class CompetitionViewModel(private val id: Long, private val c: AppContainer) : 
     }
 
     fun load() {
+        val loaded = (_info.value as? UiState.Success)?.data
+        if (loaded != null) {
+            loadSeason(_selectedSeason.value, loaded.takeIf { it.competition.season?.id == _selectedSeason.value })
+            return
+        }
         viewModelScope.launch {
             _info.value = UiState.Loading
-            _info.value = when (val r = c.football.competition(id)) {
-                is ApiResult.Ok -> UiState.Success(r.data)
-                is ApiResult.Err -> UiState.Error(r.message, r.offline)
+            when (val r = c.football.competition(id)) {
+                is ApiResult.Ok -> {
+                    _info.value = UiState.Success(r.data)
+                    loadSeason(r.data.competition.season?.id, r.data)
+                }
+                is ApiResult.Err -> _info.value = UiState.Error(r.message, r.offline)
             }
         }
-        viewModelScope.launch {
-            _fixtures.value = when (val r = c.football.competitionFixtures(id)) {
-                is ApiResult.Ok -> UiState.Success(r.data)
-                is ApiResult.Err -> UiState.Error(r.message, r.offline)
+    }
+
+    fun selectSeason(seasonId: Long) {
+        if (seasonId != _selectedSeason.value) loadSeason(seasonId)
+    }
+
+    private fun loadSeason(seasonId: Long?, initial: CompetitionDetailResponse? = null) {
+        seasonJob?.cancel()
+        standoutJob?.cancel()
+        _selectedSeason.value = seasonId
+        _fixtures.value = UiState.Loading
+        _standings.value = UiState.Loading
+        _standout.value = UiState.Loading
+        _teams.value = initial?.let { UiState.Success(it) } ?: UiState.Loading
+        seasonJob = viewModelScope.launch {
+            if (initial == null) launch {
+                _teams.value = when (val r = c.football.competition(id, seasonId)) {
+                    is ApiResult.Ok -> UiState.Success(r.data)
+                    is ApiResult.Err -> UiState.Error(r.message, r.offline)
+                }
             }
-        }
-        viewModelScope.launch {
-            _standings.value = when (val r = c.football.standings(id)) {
-                is ApiResult.Ok -> UiState.Success(r.data)
-                is ApiResult.Err -> UiState.Error(r.message, r.offline)
+            launch {
+                _fixtures.value = when (val r = c.football.competitionFixtures(id, seasonId)) {
+                    is ApiResult.Ok -> UiState.Success(r.data)
+                    is ApiResult.Err -> UiState.Error(r.message, r.offline)
+                }
+            }
+            launch {
+                _standings.value = when (val r = c.football.standings(id, seasonId)) {
+                    is ApiResult.Ok -> UiState.Success(r.data)
+                    is ApiResult.Err -> UiState.Error(r.message, r.offline)
+                }
             }
         }
     }
@@ -138,11 +178,13 @@ fun CompetitionScreen(id: Long, nav: Nav) {
     val fixtures by vm.fixtures.collectAsStateWithLifecycle()
     val standings by vm.standings.collectAsStateWithLifecycle()
     val standout by vm.standout.collectAsStateWithLifecycle()
+    val selectedSeason by vm.selectedSeason.collectAsStateWithLifecycle()
+    val teams by vm.teams.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     val follow = rememberFollowController(snackbar, nav)
     var tab by rememberSaveable { mutableIntStateOf(0) }
-    LaunchedEffect(tab) {
-        if (tab == 3) vm.loadStandout()
+    LaunchedEffect(tab, selectedSeason, info is UiState.Success) {
+        if (tab == 3 && info is UiState.Success) vm.loadStandout()
     }
 
     Scaffold(
@@ -169,13 +211,24 @@ fun CompetitionScreen(id: Long, nav: Nav) {
                         Column {
                             Text(c.name, style = MaterialTheme.typography.titleLarge)
                             Text(
-                                listOfNotNull(c.country, if (c.type == "cup") "Cúp (loại trực tiếp)" else "Giải vô địch").joinToString(" • "),
+                                listOfNotNull(c.country, if (c.type == "cup") "Cúp" else "Giải vô địch").joinToString(" • "),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            c.season?.let { se ->
+                            c.season?.takeIf { s.data.seasons.size < 2 }?.let { se ->
                                 val range = if (se.startDate != null && se.endDate != null) " (${se.startDate} → ${se.endDate})" else ""
                                 Text("Mùa ${se.label}$range", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                    if (s.data.seasons.size > 1) {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            s.data.seasons.forEach { season ->
+                                FilterChip(
+                                    selected = season.id == selectedSeason,
+                                    onClick = { vm.selectSeason(season.id) },
+                                    label = { Text("Mùa ${season.label}") },
+                                )
                             }
                         }
                     }
@@ -187,15 +240,19 @@ fun CompetitionScreen(id: Long, nav: Nav) {
                     when (tab) {
                         0 -> RoundsList(fixtures, onFixture = { nav.match(it) }, onRetry = vm::load)
                         1 -> StandingsTable(standings, onTeam = { nav.team(it) }, onRetry = vm::load)
-                        2 -> LazyColumn(Modifier.fillMaxSize()) {
-                            if (s.data.teams.isEmpty()) item { EmptyView("Chưa có danh sách đội") }
-                            items(s.data.teams, key = { it.id }) { t ->
-                                ListItem(
-                                    modifier = Modifier.clickable { nav.team(t.id) },
-                                    leadingContent = { TeamCrest(t.name, t.logoUrl, size = 32.dp, shortName = t.shortName) },
-                                    headlineContent = { Text(t.name) },
-                                    trailingContent = { FollowButton(follow.isFollowingTeam(t.id)) { follow.toggleTeam(t) } },
-                                )
+                        2 -> when (val state = teams) {
+                            UiState.Loading -> LoadingView()
+                            is UiState.Error -> ErrorView(state.message, onRetry = vm::load)
+                            is UiState.Success -> LazyColumn(Modifier.fillMaxSize()) {
+                                if (state.data.teams.isEmpty()) item { EmptyView("Chưa có danh sách đội") }
+                                items(state.data.teams, key = { it.id }) { t ->
+                                    ListItem(
+                                        modifier = Modifier.clickable { nav.team(t.id) },
+                                        leadingContent = { TeamCrest(t.name, t.logoUrl, size = 32.dp, shortName = t.shortName) },
+                                        headlineContent = { Text(t.name) },
+                                        trailingContent = { FollowButton(follow.isFollowingTeam(t.id)) { follow.toggleTeam(t) } },
+                                    )
+                                }
                             }
                         }
                         3 -> when (val state = standout) {
@@ -243,7 +300,11 @@ private fun RoundsList(state: UiState<CompetitionFixturesResponse>, onFixture: (
             LaunchedEffect(firstItemIndex) { listState.scrollToItem(firstItemIndex) }
             LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = 24.dp)) {
                 rounds.forEachIndexed { i, r ->
-                    item(key = "round-$i") { SectionTitle(r.round ?: "Vòng đấu", trailing = { Text(Fmt.shortDateOf(r.fixtures.firstOrNull()?.kickoffAt), style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(end = 8.dp)) }) }
+                    item(key = "round-$i") {
+                        val date = Fmt.shortDateOf(r.fixtures.firstOrNull()?.kickoffAt)
+                        if (r.round == null) SectionTitle(date)
+                        else SectionTitle(r.round, trailing = { Text(date, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(end = 8.dp)) })
+                    }
                     items(r.fixtures, key = { it.id }) { f -> FixtureRow(f, onClick = { onFixture(f.id) }, showDate = true) }
                 }
             }
