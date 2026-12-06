@@ -1,12 +1,9 @@
 import dotenv from 'dotenv';
 
-const processMode = process.env.DATA_MODE?.trim();
-if (!processMode || processMode === 'pitchapi') {
+if (process.env.DATA_MODE !== 'replay') {
   dotenv.config({ path: '.env.providers', quiet: true });
 }
-// Có thể đặt DATA_MODE trong shell hoặc .env.providers để chọn chế độ tường minh.
-// Key PitchAPI tại đây ưu tiên luồng thật, kể cả trên máy còn DATA_MODE cũ trong .env.
-const preferredMode = process.env.DATA_MODE?.trim() || (process.env.PITCHAPI_KEY?.trim() ? 'pitchapi' : undefined);
+const mode: DataMode = process.env.DATA_MODE === 'replay' ? 'replay' : 'bsd';
 dotenv.config({ path: process.env.DOTENV_CONFIG_PATH || '.env', quiet: true });
 
 function int(name: string, def: number): number {
@@ -21,24 +18,7 @@ function str(name: string, def = ''): string {
   return raw === undefined ? def : raw.trim();
 }
 
-export type DataMode = 'replay' | 'api-football' | 'pitchapi';
-
-export interface LeagueConfig {
-  leagueId: number;
-  season: number;
-}
-
-function parseLeagues(raw: string): LeagueConfig[] {
-  return raw
-    .split(',')
-    .map((s) => s.trim())
-    .filter(Boolean)
-    .map((pair) => {
-      const [id, season] = pair.split(':').map((x) => Number(x.trim()));
-      return { leagueId: id, season };
-    })
-    .filter((l) => Number.isFinite(l.leagueId) && Number.isFinite(l.season));
-}
+export type DataMode = 'replay' | 'bsd';
 
 export interface NewsFeed {
   name: string;
@@ -61,9 +41,6 @@ function parseFeeds(raw: string): NewsFeed[] {
 /** Nguồn tin mặc định khi dùng dữ liệu thật (RSS công khai của báo — chỉ lấy tiêu đề, tóm tắt và đường dẫn). */
 const DEFAULT_NEWS_FEEDS = 'VnExpress Thể thao|https://vnexpress.net/rss/the-thao.rss,BBC Sport Football|https://feeds.bbci.co.uk/sport/football/rss.xml';
 
-const requestedMode = preferredMode || str('DATA_MODE', 'pitchapi');
-const mode: DataMode = requestedMode === 'replay' || requestedMode === 'api-football' ? requestedMode : 'pitchapi';
-
 export const config = {
   port: int('PORT', 3000),
   jwtSecret: str('JWT_SECRET', 'dev-secret-change-me'),
@@ -72,18 +49,13 @@ export const config = {
   redisUrl: str('REDIS_URL'),
   dataMode: mode as DataMode,
   replaySpeed: Math.max(1, int('REPLAY_SPEED', 9)),
-  apiFootball: {
-    key: str('APIFOOTBALL_KEY'),
-    baseUrl: str('APIFOOTBALL_BASE_URL', 'https://v3.football.api-sports.io'),
-    leagues: parseLeagues(str('APIFOOTBALL_LEAGUES', '340:2026')),
-  },
   pitchApi: {
     key: str('PITCHAPI_KEY'),
   },
-  soccerData: {
-    key: str('SOCCER_DATA_KEY'),
+  bsd: {
+    key: str('BSD_API_KEY'),
   },
-  pollLiveSeconds: Math.max(2, int('POLL_LIVE_SECONDS', mode === 'replay' ? 3 : 60)),
+  pollLiveSeconds: Math.max(2, mode === 'replay' ? int('POLL_LIVE_SECONDS', 3) : Math.min(30, int('POLL_LIVE_SECONDS', 30))),
   pollScheduleSeconds: Math.max(10, int('POLL_SCHEDULE_SECONDS', mode === 'replay' ? 30 : 1800)),
   llm: {
     baseUrl: str('LLM_BASE_URL', 'https://api.openai.com/v1'),

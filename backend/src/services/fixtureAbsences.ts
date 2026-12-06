@@ -86,7 +86,7 @@ export async function fixtureAbsences(fixtureId: number) {
         playerKey: item.playerProviderId ? `p:${item.playerProviderId}` : `n:${foldVi(item.name)}`,
         name: item.name,
         playerId: profile?.id ?? null,
-        photoUrl: profile?.photo_url ?? playerPhotoUrl(provider.name, item.playerProviderId),
+        photoUrl: profile?.photo_url ?? item.photoUrl ?? playerPhotoUrl(provider.name, item.playerProviderId),
         number: (sameTeam ? profile?.source_number : null) ?? item.number ?? null,
         position: profile?.position ?? item.position ?? null,
         reason: item.reason,

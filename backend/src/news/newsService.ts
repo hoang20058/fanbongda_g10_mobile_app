@@ -134,7 +134,7 @@ export async function syncNews(): Promise<number> {
     newsStatus.feeds[REPLAY_SOURCE_NAME] = { ok: true, at: new Date().toISOString(), items: items.length };
   }
   if (config.news.feeds.length) {
-    const matchers = await teamMatchers(config.dataMode);
+    const matchers = await teamMatchers(config.dataMode === 'replay' ? 'replay' : 'pitchapi');
     for (const feed of config.news.feeds) {
       try {
         const xml = await fetcher(feed.url);

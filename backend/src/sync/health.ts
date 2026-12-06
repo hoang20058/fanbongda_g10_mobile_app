@@ -30,7 +30,7 @@ export const providerHealth = {
   quotaExhausted(message: string) {
     this.lastErrorAt = new Date();
     this.lastError = message;
-    // Hạn mức API-Football tính theo ngày (UTC) → chờ sang ngày mới
+    // Hạn mức theo ngày UTC được thử lại sau nửa đêm.
     const t = new Date();
     t.setUTCHours(24, 0, 30, 0);
     this.quotaExhaustedUntil = t;

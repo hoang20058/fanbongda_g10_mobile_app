@@ -28,6 +28,7 @@ adminRouter.get('/status', async (_req, res) => {
      FROM api_call_log WHERE created_at > now() - interval '24 hours'`,
   );
   const outbox = await query<any>(`SELECT status, count(*)::int AS n FROM outbox_jobs GROUP BY status`);
+  const checkpoint = await queryOne<{ last_successful_sync_at: Date }>("SELECT last_successful_sync_at FROM sync_checkpoints WHERE source='bsd'");
   const p = getProvider();
   res.json({
     dataMode: config.dataMode,
@@ -41,7 +42,7 @@ adminRouter.get('/status', async (_req, res) => {
       backoffUntil: providerHealth.backoffUntil,
     },
     apiCalls24h: calls,
-    worker: workerStats,
+    worker: { ...workerStats, lastSuccessfulSyncAt: checkpoint?.last_successful_sync_at ?? null },
     outbox: Object.fromEntries(outbox.map((o) => [o.status, o.n])),
     websocket: gateway.stats(),
     services: { ai: llmConfigured(), push: fcmEnabled(), cache: cacheKind() },

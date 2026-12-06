@@ -88,6 +88,8 @@
       ['Hết hạn mức tới', s.provider.quotaExhaustedUntil],
       ['Gọi API 24h (tổng / lỗi)', s.apiCalls24h.total + ' / ' + s.apiCalls24h.errors],
       ['Hạn mức còn lại', s.apiCalls24h.quota_remaining],
+      ['Đã đối chiếu lịch BSD đến', s.worker.lastSuccessfulSyncAt],
+      ['Lỗi đồng bộ bù BSD gần nhất', s.worker.lastCatchUpError],
       ['Trận đang theo dõi trực tiếp', s.worker.liveFixturesTracked],
       ['Snapshot đã xử lý', s.worker.detailsApplied],
       ['Bản trùng đã gộp', s.worker.duplicatesCollapsed],

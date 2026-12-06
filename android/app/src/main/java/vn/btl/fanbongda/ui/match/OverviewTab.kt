@@ -1,5 +1,6 @@
 package vn.btl.fanbongda.ui.match
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -77,10 +78,29 @@ fun OverviewTab(d: FixtureDetail, vm: MatchDetailViewModel, onFixture: (Long) ->
             is UiState.Success -> {
                 val hh = s.data.headToHead
                 if (hh.sampleSize == 0) {
-                    item { Hint("Chưa có dữ liệu đối đầu giữa hai đội trong phạm vi các giải được hỗ trợ.") }
+                    item { Hint("Chưa có kết quả đối đầu giữa hai đội.") }
                 } else {
-                    item { H2HSummary(f.home, f.away, hh.homeWins, hh.draws, hh.awayWins, hh.scope) }
-                    items(hh.matches, key = { "h${it.id}" }) { m -> FixtureRow(m, onClick = { onFixture(m.id) }, showDate = true, showCompetition = true) }
+                    val scope = listOfNotNull(hh.scope, hh.source).joinToString(" • ")
+                    item { H2HSummary(f.home, f.away, hh.homeWins, hh.draws, hh.awayWins, scope) }
+                    if (hh.meetings.isEmpty()) {
+                        items(hh.matches, key = { "h${it.id}" }) { m -> FixtureRow(m, onClick = { onFixture(m.id) }, showDate = true, showCompetition = true) }
+                    } else {
+                        items(hh.meetings, key = { "h${it.key}" }) { m ->
+                            val action = m.fixtureId?.let { id -> Modifier.clickable { onFixture(id) } } ?: Modifier
+                            Column(Modifier.fillMaxWidth().then(action).padding(horizontal = 16.dp, vertical = 8.dp)) {
+                                Text(listOfNotNull(Fmt.date(m.kickoffAt), m.competitionName).joinToString(" • "),
+                                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    TeamCrest(m.home.name, m.home.logoUrl, size = 22.dp, shortName = m.home.shortName)
+                                    Text(m.home.name, modifier = Modifier.weight(1f).padding(start = 8.dp), style = MaterialTheme.typography.bodyMedium)
+                                    Text("${m.homeGoals} – ${m.awayGoals}", fontWeight = FontWeight.SemiBold)
+                                    Text(m.away.name, modifier = Modifier.weight(1f).padding(end = 8.dp), style = MaterialTheme.typography.bodyMedium,
+                                        textAlign = androidx.compose.ui.text.style.TextAlign.End)
+                                    TeamCrest(m.away.name, m.away.logoUrl, size = 22.dp, shortName = m.away.shortName)
+                                }
+                            }
+                        }
+                    }
                 }
                 item { SectionTitle("Phong độ gần đây") }
                 item { FormCard(f.home, s.data.form.home) }

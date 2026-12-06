@@ -14,6 +14,7 @@ class FootballRepository(private val api: ApiService) {
 
     suspend fun fixtures(from: Instant, to: Instant, status: String) = safeCall { api.fixtures(from.toString(), to.toString(), status) }
     suspend fun fixture(id: Long) = safeCall { api.fixture(id) }
+    suspend fun fixtureStandings(id: Long) = safeCall { api.fixtureStandings(id) }
     suspend fun headToHead(id: Long) = safeCall { api.headToHead(id) }
     suspend fun analysis(id: Long) = safeCall { api.analysis(id) }
     suspend fun competitions() = safeCall { api.competitions() }
@@ -27,6 +28,8 @@ class FootballRepository(private val api: ApiService) {
 
     // P1 (chỉ đọc — khách cũng xem được)
     suspend fun player(id: Long) = safeCall { api.player(id) }
+    suspend fun playerDossier(id: Long) = safeCall { api.playerDossier(id) }
+    suspend fun playerMatchHistory(id: Long, offset: Int, source: String?) = safeCall { api.playerMatchHistory(id, offset, source) }
     suspend fun fixturePlayers(id: Long) = safeCall { api.fixturePlayers(id) }
     suspend fun fixtureAbsences(id: Long) = safeCall { api.fixtureAbsences(id) }
     suspend fun questionSuggestions(id: Long) = safeCall { api.questionSuggestions(id) }

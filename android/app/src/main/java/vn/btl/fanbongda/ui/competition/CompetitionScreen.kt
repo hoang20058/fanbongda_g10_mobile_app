@@ -30,6 +30,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -49,6 +50,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -91,15 +93,28 @@ class CompetitionViewModel(private val id: Long, private val c: AppContainer) : 
     val teams = _teams.asStateFlow()
     private var seasonJob: Job? = null
     private var standoutJob: Job? = null
+    private var standingsJob: Job? = null
 
-    fun loadStandout() {
+    fun loadStandout(silent: Boolean = false) {
         val season = _selectedSeason.value
         standoutJob?.cancel()
-        _standout.value = UiState.Loading
+        if (!silent) _standout.value = UiState.Loading
         standoutJob = viewModelScope.launch {
-            _standout.value = when (val result = c.football.competitionStandout(id, season)) {
-                is ApiResult.Ok -> UiState.Success(result.data)
-                is ApiResult.Err -> UiState.Error(result.message, result.offline)
+            when (val result = c.football.competitionStandout(id, season)) {
+                is ApiResult.Ok -> _standout.value = UiState.Success(result.data)
+                is ApiResult.Err -> if (_standout.value !is UiState.Success) _standout.value = UiState.Error(result.message, result.offline)
+            }
+        }
+    }
+
+    fun loadStandings(silent: Boolean = false) {
+        val season = _selectedSeason.value
+        if (standingsJob?.isActive == true) return
+        if (!silent) _standings.value = UiState.Loading
+        standingsJob = viewModelScope.launch {
+            when (val result = c.football.standings(id, season)) {
+                is ApiResult.Ok -> _standings.value = UiState.Success(result.data)
+                is ApiResult.Err -> if (_standings.value !is UiState.Success) _standings.value = UiState.Error(result.message, result.offline)
             }
         }
     }
@@ -143,6 +158,8 @@ class CompetitionViewModel(private val id: Long, private val c: AppContainer) : 
     private fun loadSeason(seasonId: Long?, initial: CompetitionDetailResponse? = null) {
         seasonJob?.cancel()
         standoutJob?.cancel()
+        standingsJob?.cancel()
+        standingsJob = null
         _selectedSeason.value = seasonId
         _fixtures.value = UiState.Loading
         _standings.value = UiState.Loading
@@ -157,12 +174,6 @@ class CompetitionViewModel(private val id: Long, private val c: AppContainer) : 
             }
             launch {
                 _fixtures.value = when (val r = c.football.competitionFixtures(id, seasonId)) {
-                    is ApiResult.Ok -> UiState.Success(r.data)
-                    is ApiResult.Err -> UiState.Error(r.message, r.offline)
-                }
-            }
-            launch {
-                _standings.value = when (val r = c.football.standings(id, seasonId)) {
                     is ApiResult.Ok -> UiState.Success(r.data)
                     is ApiResult.Err -> UiState.Error(r.message, r.offline)
                 }
@@ -184,7 +195,23 @@ fun CompetitionScreen(id: Long, nav: Nav) {
     val follow = rememberFollowController(snackbar, nav)
     var tab by rememberSaveable { mutableIntStateOf(0) }
     LaunchedEffect(tab, selectedSeason, info is UiState.Success) {
-        if (tab == 3 && info is UiState.Success) vm.loadStandout()
+        if (info !is UiState.Success) return@LaunchedEffect
+        if (tab == 1) vm.loadStandings()
+        if (tab == 3) vm.loadStandout()
+    }
+    val currentSeason = (info as? UiState.Success)?.data?.seasons?.firstOrNull()?.id
+    val liveUpdates = when (tab) {
+        1 -> (standings as? UiState.Success)?.data?.liveUpdates == true
+        3 -> (standout as? UiState.Success)?.data?.liveUpdates == true
+        else -> false
+    }
+    LaunchedEffect(tab, selectedSeason, currentSeason, liveUpdates) {
+        if ((tab == 1 || tab == 3) && (liveUpdates || currentSeason != null && currentSeason == selectedSeason)) {
+            while (true) {
+                delay(if (liveUpdates) 30_000 else 60_000)
+                if (tab == 1) vm.loadStandings(silent = true) else vm.loadStandout(silent = true)
+            }
+        }
     }
 
     Scaffold(
@@ -239,7 +266,7 @@ fun CompetitionScreen(id: Long, nav: Nav) {
                     }
                     when (tab) {
                         0 -> RoundsList(fixtures, onFixture = { nav.match(it) }, onRetry = vm::load)
-                        1 -> StandingsTable(standings, onTeam = { nav.team(it) }, onRetry = vm::load)
+                        1 -> StandingsTable(standings, onTeam = { nav.team(it) }, onRetry = { vm.loadStandings() })
                         2 -> when (val state = teams) {
                             UiState.Loading -> LoadingView()
                             is UiState.Error -> ErrorView(state.message, onRetry = vm::load)
@@ -257,14 +284,14 @@ fun CompetitionScreen(id: Long, nav: Nav) {
                         }
                         3 -> when (val state = standout) {
                             UiState.Loading -> LoadingView()
-                            is UiState.Error -> ErrorView(state.message, onRetry = vm::loadStandout)
+                            is UiState.Error -> ErrorView(state.message, onRetry = { vm.loadStandout() })
                             is UiState.Success -> {
                                 if (state.data.items.isEmpty()) {
                                     EmptyView("Chưa có thống kê cầu thủ của mùa này")
                                 } else {
                                     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 12.dp)) {
                                         item {
-                                            Text("Tính từ các trận đã kết thúc và đã đồng bộ",
+                                            Text("Thành tích cầu thủ trong mùa đang chọn",
                                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                                                 style = MaterialTheme.typography.bodySmall)
                                         }
@@ -313,7 +340,12 @@ private fun RoundsList(state: UiState<CompetitionFixturesResponse>, onFixture: (
 }
 
 @Composable
-private fun StandingsTable(state: UiState<StandingsResponse>, onTeam: (Long) -> Unit, onRetry: () -> Unit) {
+internal fun StandingsTable(
+    state: UiState<StandingsResponse>,
+    onTeam: (Long) -> Unit,
+    onRetry: () -> Unit,
+    highlightedTeams: Set<Long> = emptySet(),
+) {
     when (state) {
         UiState.Loading -> LoadingView()
         is UiState.Error -> ErrorView(state.message, onRetry)
@@ -322,15 +354,21 @@ private fun StandingsTable(state: UiState<StandingsResponse>, onTeam: (Long) -> 
             if (!d.available) {
                 EmptyView(
                     title = if (d.reason == "format") "Giải đấu không có bảng xếp hạng" else "Chưa có dữ liệu bảng xếp hạng",
-                    message = if (d.reason == "format") "Thể thức loại trực tiếp không dùng bảng điểm." else "Nguồn dữ liệu chưa cung cấp bảng xếp hạng cho mùa giải này.",
-                )
+                    message = if (d.reason == "format") "Thể thức loại trực tiếp không dùng bảng điểm." else "Đang chờ bảng xếp hạng của mùa giải này từ nguồn.",
+                ) {
+                    if (d.reason != "format") TextButton(onClick = onRetry) { Text("Tải lại") }
+                }
                 return
             }
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+                if (d.provisional) item {
+                    Text("BXH tạm tính theo tỉ số hiện tại", style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                }
                 d.groups.forEach { g ->
                     if (g.name.isNotBlank()) item(key = "g-${g.name}") { SectionTitle(g.name) }
                     item(key = "h-${g.name}") { HeaderRow() }
-                    items(g.rows, key = { "${g.name}-${it.team.id}" }) { r -> StandingLine(r, onTeam) }
+                    items(g.rows, key = { "${g.name}-${it.team.id}" }) { r -> StandingLine(r, onTeam, r.team.id in highlightedTeams) }
                 }
                 item {
                     Text(
@@ -358,7 +396,7 @@ private fun HeaderRow() {
 }
 
 @Composable
-private fun StandingLine(r: StandingRow, onTeam: (Long) -> Unit) {
+private fun StandingLine(r: StandingRow, onTeam: (Long) -> Unit, highlighted: Boolean) {
     Row(
         Modifier.fillMaxWidth().clickable { onTeam(r.team.id) }.padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -366,7 +404,9 @@ private fun StandingLine(r: StandingRow, onTeam: (Long) -> Unit) {
         Cell(r.rank.toString(), 28.dp)
         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TeamCrest(r.team.name, r.team.logoUrl, size = 20.dp, shortName = r.team.shortName)
-            Text(r.team.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(r.team.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                fontWeight = if (highlighted) FontWeight.Bold else FontWeight.Normal,
+                color = if (r.live || highlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
         }
         Cell(r.played.toString(), COL)
         Cell(r.win.toString(), COL)

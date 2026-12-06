@@ -1,5 +1,6 @@
 import pg from 'pg';
 import { Db, pool, query, queryOne, tx } from '../db/pool.js';
+import { saveFixtureLink } from '../providers/bsdIdentity.js';
 import {
   NCompetition,
   NEvent,
@@ -8,6 +9,7 @@ import {
   NPlayer,
   NPlayerHeatmap,
   NPlayerMatchStat,
+  NSeasonLeader,
   NShot,
   NStandingRow,
   NStat,
@@ -141,12 +143,13 @@ export async function upsertSeasonTeams(provider: ProviderName, seasonId: number
 export async function upsertSquad(provider: ProviderName, teamId: number, players: NPlayer[]) {
   for (const p of players) {
     await query(
-      `INSERT INTO players (provider, provider_id, team_id, name, search_name, position, number, nationality, age)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+      `INSERT INTO players (provider, provider_id, team_id, name, search_name, position, number, nationality, age, photo_url)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
        ON CONFLICT (provider, provider_id) DO UPDATE SET
          team_id = EXCLUDED.team_id, name = EXCLUDED.name, search_name = EXCLUDED.search_name, position = EXCLUDED.position,
-         number = EXCLUDED.number, nationality = COALESCE(EXCLUDED.nationality, players.nationality), age = EXCLUDED.age`,
-      [provider, p.providerId, teamId, p.name, foldVi(p.name), p.position, p.number, p.nationality, p.age],
+         number = COALESCE(EXCLUDED.number, players.number), nationality = COALESCE(EXCLUDED.nationality, players.nationality),
+         age = COALESCE(EXCLUDED.age, players.age), photo_url = COALESCE(players.photo_url, EXCLUDED.photo_url)`,
+      [provider, p.providerId, teamId, p.name, foldVi(p.name), p.position, p.number, p.nationality, p.age, p.photoUrl ?? null],
     );
   }
 }
@@ -157,9 +160,9 @@ export async function replaceStandings(provider: ProviderName, seasonId: number,
     for (const r of rows) {
       const teamId = await upsertTeam(provider, r.team, c);
       await c.query(
-        `INSERT INTO standings (season_id, team_id, group_name, rank, points, played, win, draw, lose, goals_for, goals_against, form)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
-        [seasonId, teamId, r.group, r.rank, r.points, r.played, r.win, r.draw, r.lose, r.goalsFor, r.goalsAgainst, r.form],
+        `INSERT INTO standings (season_id, team_id, group_name, rank, points, played, win, draw, lose, goals_for, goals_against, form, source_live)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+        [seasonId, teamId, r.group, r.rank, r.points, r.played, r.win, r.draw, r.lose, r.goalsFor, r.goalsAgainst, r.form, r.live ?? false],
       );
     }
   });
@@ -178,6 +181,11 @@ interface FixtureRow {
   data_version: number;
   snapshot_hash: string | null;
   has_detail: boolean;
+  changed_at: Date;
+  ht_home: number | null;
+  ht_away: number | null;
+  ft_home: number | null;
+  ft_away: number | null;
 }
 
 export interface BasicUpsertResult {
@@ -198,13 +206,14 @@ export async function upsertFixtureBasic(
   f: NFixture,
   competitionId: number,
   seasonId: number | null,
+  reconciliationStartedAt?: Date,
 ): Promise<BasicUpsertResult> {
   return tx(async (c) => {
     const homeId = await upsertTeam(provider, f.home, c);
     const awayId = await upsertTeam(provider, f.away, c);
     const group = statusGroupOf(f.statusCode);
     const existing = await queryOne<FixtureRow>(
-      `SELECT id, status_group, status_code, kickoff_at, home_goals, away_goals, elapsed, data_version, snapshot_hash, has_detail
+      `SELECT id, status_group, status_code, kickoff_at, home_goals, away_goals, ht_home, ht_away, ft_home, ft_away, elapsed, changed_at, data_version, snapshot_hash, has_detail
        FROM fixtures WHERE provider = $1 AND provider_id = $2 FOR UPDATE`,
       [provider, f.providerId],
       c,
@@ -224,14 +233,38 @@ export async function upsertFixtureBasic(
         ],
         c,
       );
+      if (f.bsdLink) await saveFixtureLink(f.providerId, f.bsdLink, 'bsd', c);
       return { fixtureId: row!.id, inserted: true, changed: true, kickoffChanged: false, statusFrom: null, statusTo: group };
     }
 
+    if (reconciliationStartedAt && (existing.changed_at > reconciliationStartedAt ||
+      (existing.status_group === 'finished' && group !== 'finished' && group !== 'cancelled') ||
+      (existing.status_group === 'live' && group === 'scheduled') ||
+      (existing.status_group === 'live' && group === 'live' && existing.elapsed !== null && f.elapsed !== null && existing.elapsed > f.elapsed))) {
+      if (f.bsdLink) await saveFixtureLink(f.providerId, f.bsdLink, 'bsd', c);
+      return { fixtureId: existing.id, inserted: false, changed: false, kickoffChanged: false,
+        statusFrom: existing.status_group, statusTo: existing.status_group };
+    }
+
+    if (reconciliationStartedAt && group === existing.status_group && (group === 'live' || group === 'finished')) {
+      f = { ...f, elapsed: f.elapsed ?? existing.elapsed, homeGoals: f.homeGoals ?? existing.home_goals,
+        awayGoals: f.awayGoals ?? existing.away_goals, ftHome: f.ftHome ?? existing.ft_home, ftAway: f.ftAway ?? existing.ft_away };
+    }
+
     const kickoffChanged = existing.kickoff_at.getTime() !== new Date(f.kickoffAt).getTime();
-    const ownedByLiveSync = existing.status_group === 'live' || group === 'live';
+    const ownedByLiveSync = !reconciliationStartedAt && (existing.status_group === 'live' || group === 'live');
     const statusChanged = !ownedByLiveSync && (existing.status_code !== f.statusCode);
     const scoreChanged = !ownedByLiveSync && (existing.home_goals !== f.homeGoals || existing.away_goals !== f.awayGoals);
-    const changed = kickoffChanged || statusChanged || scoreChanged;
+    const recoveredScoreChanged = !!reconciliationStartedAt && (existing.elapsed !== f.elapsed ||
+      existing.ft_home !== f.ftHome || existing.ft_away !== f.ftAway ||
+      (f.htHome !== null && existing.ht_home !== f.htHome) || (f.htAway !== null && existing.ht_away !== f.htAway));
+    const changed = kickoffChanged || statusChanged || scoreChanged || recoveredScoreChanged;
+
+    if (reconciliationStartedAt && !changed) {
+      if (f.bsdLink) await saveFixtureLink(f.providerId, f.bsdLink, 'bsd', c);
+      return { fixtureId: existing.id, inserted: false, changed: false, kickoffChanged: false,
+        statusFrom: existing.status_group, statusTo: existing.status_group };
+    }
 
     if (ownedByLiveSync) {
       await c.query(
@@ -243,20 +276,27 @@ export async function upsertFixtureBasic(
       );
     } else {
       await c.query(
-        `UPDATE fixtures SET started_at = CASE WHEN $5 IN ('live','finished') THEN COALESCE(started_at, CASE WHEN $5 = 'live' OR status_group = 'live' THEN now() ELSE kickoff_at END) ELSE started_at END,
-           finished_at = CASE WHEN $5 = 'finished' THEN COALESCE(finished_at, CASE WHEN status_group = 'live' THEN now() ELSE kickoff_at + interval '115 minutes' END) ELSE finished_at END,
+        `UPDATE fixtures SET started_at = CASE WHEN $5 IN ('live','finished') THEN COALESCE(started_at,
+             CASE WHEN $18::boolean THEN LEAST(now(), $2::timestamptz) WHEN $5 = 'live' OR status_group = 'live' THEN now() ELSE kickoff_at END) ELSE started_at END,
+           finished_at = CASE WHEN $5 = 'finished' THEN COALESCE(finished_at,
+             CASE WHEN $18::boolean THEN LEAST(now(), $2::timestamptz + interval '115 minutes')
+                  WHEN status_group = 'live' THEN now() ELSE kickoff_at + interval '115 minutes' END) ELSE finished_at END,
            kickoff_at = $2, round = $3, status_code = $4, status_group = $5, elapsed = $6, elapsed_extra = $7,
-           home_goals = $8, away_goals = $9, ht_home = $10, ht_away = $11, ft_home = $12, ft_away = $13,
+           home_goals = $8, away_goals = $9,
+           ht_home = CASE WHEN $18::boolean THEN COALESCE($10, ht_home) ELSE $10 END,
+           ht_away = CASE WHEN $18::boolean THEN COALESCE($11, ht_away) ELSE $11 END, ft_home = $12, ft_away = $13,
            venue_name = COALESCE($14, venue_name), venue_city = COALESCE($15, venue_city), referee = COALESCE($16, referee),
            synced_at = now(), data_version = data_version + $17::int,
+           snapshot_hash = CASE WHEN $18::boolean THEN NULL ELSE snapshot_hash END,
            changed_at = CASE WHEN $17::int = 1 THEN now() ELSE changed_at END
          WHERE id = $1`,
         [
           existing.id, f.kickoffAt, f.round, f.statusCode, group, f.elapsed, f.elapsedExtra, f.homeGoals, f.awayGoals,
-          f.htHome, f.htAway, f.ftHome, f.ftAway, f.venueName, f.venueCity, f.referee, changed ? 1 : 0,
+          f.htHome, f.htAway, f.ftHome, f.ftAway, f.venueName, f.venueCity, f.referee, changed ? 1 : 0, !!reconciliationStartedAt,
         ],
       );
     }
+    if (f.bsdLink) await saveFixtureLink(f.providerId, f.bsdLink, 'bsd', c);
     return {
       fixtureId: existing.id,
       inserted: false,
@@ -274,6 +314,20 @@ function detailCategory(e: NEvent): string {
   if (e.type === 'GOAL') return e.detail === 'MISSED_PENALTY' ? 'missed' : 'goal';
   if (e.type === 'SUBST') return 'subst';
   return e.detail;
+}
+
+export async function replaceSeasonLeaders(provider: ProviderName, seasonId: number, rows: NSeasonLeader[]) {
+  await tx(async (c) => {
+    for (const category of new Set(rows.map((row) => row.category))) {
+      await c.query('DELETE FROM bsd_season_leaders WHERE season_id=$1 AND category=$2', [seasonId, category]);
+    }
+    for (const row of rows) {
+      const teamId = await upsertTeam(provider, row.team, c);
+      const playerId = await upsertPitchPlayer(c, teamId, row.player.providerId, row.player);
+      if (playerId) await c.query(`INSERT INTO bsd_season_leaders (season_id,category,rank,player_id,team_id,value,matches)
+        VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING`, [seasonId, row.category, row.rank, playerId, teamId, row.value, row.matches]);
+    }
+  });
 }
 
 function playerKey(e: NEvent): string {
@@ -324,6 +378,8 @@ function snapshotHash(d: NFixtureDetail, events: IncomingEvent[] | null): string
       sh: d.shots ?? null,
       hm: d.heatmaps ?? null,
       source: d.source ?? null,
+      ratingSource: d.ratingSource,
+      coordinatesSource: d.coordinatesSource,
       ...(d.formatVersion === undefined ? {} : { formatVersion: d.formatVersion }),
     }),
   );
@@ -359,12 +415,20 @@ export async function applyFixtureDetail(
     ))!;
 
     const normalized = d.events ? normalizeEvents(d.events) : null;
+    const previousTimeline = d.source && normalized ? await queryOne<{ source: string | null; version: number }>(
+      `SELECT payload->>'source' AS source, version FROM match_snapshots
+       WHERE fixture_id=$1 AND jsonb_typeof(payload->'events')='array' ORDER BY version DESC LIMIT 1`, [cur.id], c) : null;
+    const timelineChangedSource = !!previousTimeline?.source && previousTimeline.source !== d.source;
+    const previousSource = previousTimeline && !timelineChangedSource ? await queryOne<{ version: number }>(
+      `SELECT version FROM match_snapshots WHERE fixture_id=$1 AND version < $2
+       AND jsonb_typeof(payload->'events')='array' AND payload->>'source' <> $3 ORDER BY version DESC LIMIT 1`,
+      [cur.id, previousTimeline.version, d.source], c) : null;
     const hash = snapshotHash(d, normalized?.list ?? null);
     const base: ApplyResult = {
       fixtureId: cur.id,
       changed: false,
       version: cur.data_version,
-      firstDetail: !cur.has_detail,
+      firstDetail: !cur.has_detail || timelineChangedSource,
       statusFrom: cur.status_group,
       statusTo: group,
       statusCodeFrom: cur.status_code,
@@ -406,7 +470,7 @@ export async function applyFixtureDetail(
         f.htHome, f.htAway, f.ftHome, f.ftAway, f.venueName, f.venueCity, f.referee, version, hash,
         d.source && d.stats === null ? null : d.stats !== null && d.stats.length > 0,
         d.source && d.lineups === null ? null : d.lineups !== null && d.lineups.length > 0,
-        d.source !== 'soccer-data' && (d.source !== 'pitchapi' || d.events !== null || d.lineups !== null),
+        !d.source || d.events !== null || d.lineups !== null || d.players != null,
         d.formatVersion ?? 0,
       ],
     );
@@ -419,7 +483,8 @@ export async function applyFixtureDetail(
     ]);
 
     if (normalized) {
-      await reconcileEvents(c, cur.id, version, normalized.list, teamIdOf, base);
+      await reconcileEvents(c, cur.id, version, normalized.list, teamIdOf, base,
+        timelineChangedSource ? cur.data_version : previousSource?.version ?? 0);
     }
 
     if (d.stats) await saveStats(c, cur.id, homeId, awayId, d.stats, normalized?.list ?? null, f.home.providerId, f.away.providerId);
@@ -443,14 +508,15 @@ export async function applyFixtureDetail(
       }
     }
 
-    if (d.players) await savePlayerStats(c, provider, cur.id, d.players, teamIdOf, ratingSource);
+    if (d.players) await savePlayerStats(c, provider, cur.id, d.players, teamIdOf, d.ratingSource ?? ratingSource);
 
     // P2 (FR19/FR20): tọa độ chỉ lưu khi nguồn thật sự cung cấp; không có thì giữ NULL = "nguồn không hỗ trợ"
     const hasShots = Array.isArray(d.shots);
     const hasHeatmaps = Array.isArray(d.heatmaps);
-    const hasCoords = coordsLabel !== null && (hasShots || hasHeatmaps);
+    const sourceLabel = d.coordinatesSource ?? coordsLabel;
+    const hasCoords = sourceLabel !== null && (hasShots || hasHeatmaps);
     if (!d.source || hasCoords) {
-      await c.query('UPDATE fixtures SET coords_source = $2 WHERE id = $1', [cur.id, hasCoords ? coordsLabel : null]);
+      await c.query('UPDATE fixtures SET coords_source = $2 WHERE id = $1', [cur.id, hasCoords ? sourceLabel : null]);
     }
     if (hasCoords) {
       if (hasShots || !d.source) await saveShots(c, cur.id, d.shots ?? [], teamIdOf);
@@ -519,7 +585,7 @@ async function upsertPitchPlayer(
      VALUES ('pitchapi',$1,$2,$3,$4,$5,$6,$7)
      ON CONFLICT (provider, provider_id) DO UPDATE SET
        number = COALESCE(players.number, EXCLUDED.number),
-       photo_url = COALESCE(EXCLUDED.photo_url, players.photo_url),
+       photo_url = COALESCE(players.photo_url, EXCLUDED.photo_url),
        position = COALESCE(players.position, EXCLUDED.position)
      RETURNING id`,
     [providerId, teamId, p.name, foldVi(p.name), p.number, p.position, p.photoUrl ?? null], c,
@@ -552,15 +618,18 @@ async function savePlayerStats(
          rating, rating_source, goals, assists, shots_total, shots_on, passes_total, passes_key, tackles, saves, yellow_cards, red_cards, updated_at)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,now())
        ON CONFLICT (fixture_id, team_id, player_key) DO UPDATE SET
-         player_id = EXCLUDED.player_id, player_name = EXCLUDED.player_name, number = EXCLUDED.number, position = EXCLUDED.position,
-         substitute = EXCLUDED.substitute, minutes = EXCLUDED.minutes, rating = EXCLUDED.rating, rating_source = EXCLUDED.rating_source,
+         player_id = EXCLUDED.player_id, player_name = EXCLUDED.player_name, number = COALESCE(EXCLUDED.number, player_match_stats.number),
+         position = COALESCE(EXCLUDED.position, player_match_stats.position),
+         substitute = COALESCE(EXCLUDED.substitute, player_match_stats.substitute), minutes = EXCLUDED.minutes,
+         rating = CASE WHEN $22 AND EXCLUDED.rating IS NULL THEN player_match_stats.rating ELSE EXCLUDED.rating END,
+         rating_source = CASE WHEN $22 AND EXCLUDED.rating IS NULL THEN player_match_stats.rating_source ELSE EXCLUDED.rating_source END,
          goals = EXCLUDED.goals, assists = EXCLUDED.assists, shots_total = EXCLUDED.shots_total, shots_on = EXCLUDED.shots_on,
          passes_total = EXCLUDED.passes_total, passes_key = EXCLUDED.passes_key, tackles = EXCLUDED.tackles, saves = EXCLUDED.saves,
          yellow_cards = EXCLUDED.yellow_cards, red_cards = EXCLUDED.red_cards, updated_at = now()`,
       [
         fixtureId, teamId, playerKeyOf(p.playerProviderId, p.name), playerId, p.name, p.number, p.position, p.substitute, p.minutes,
         p.rating, p.rating === null ? null : ratingSource, p.goals, p.assists, p.shotsTotal, p.shotsOn, p.passesTotal, p.passesKey,
-        p.tackles, p.saves, p.yellow, p.red,
+        p.tackles, p.saves, p.yellow, p.red, provider === 'pitchapi',
       ],
     );
   }
@@ -573,6 +642,7 @@ async function reconcileEvents(
   incoming: IncomingEvent[],
   teamIdOf: (pid: string) => number | null,
   out: ApplyResult,
+  keepThroughVersion = 0,
 ) {
   const existing = await query<EventRow>('SELECT * FROM match_events WHERE fixture_id = $1', [fixtureId], c);
   const byKey = new Map(existing.map((r) => [r.event_key, r]));
@@ -642,7 +712,7 @@ async function reconcileEvents(
   }
 
   // 4) Sự kiện không còn trong nguồn → hủy (ví dụ bàn thắng bị VAR từ chối) — giữ lại để minh bạch
-  for (const row of candidates) {
+  for (const row of candidates.filter((event) => event.last_seen_version > keepThroughVersion)) {
     const upd = await queryOne<EventRow>(
       `UPDATE match_events SET status='cancelled', updated_at=now() WHERE id=$1 RETURNING *`,
       [row.id],

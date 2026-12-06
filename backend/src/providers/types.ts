@@ -1,12 +1,13 @@
 /**
  * Mô hình chuẩn hóa giữa các nguồn dữ liệu bóng đá.
- * Mọi nhà cung cấp (API-Football, dữ liệu mô phỏng) đều trả về đúng các kiểu này,
+ * Mọi nhà cung cấp đều trả về đúng các kiểu này,
  * nên phần đồng bộ, đối chiếu và thông báo không phụ thuộc vào nguồn.
  *
  * Quy ước BR02: `null` = nguồn không cung cấp / chưa có dữ liệu; KHÔNG thay bằng 0.
  */
 
-export type ProviderName = 'replay' | 'api-football' | 'pitchapi';
+// Namespace dữ liệu thật trong PostgreSQL được giữ để bảo toàn các khóa ngoại đã có.
+export type ProviderName = 'replay' | 'pitchapi';
 export const PITCHAPI_DETAIL_VERSION = 1;
 export type StatusGroup = 'scheduled' | 'live' | 'finished' | 'postponed' | 'cancelled';
 export type NotificationType = 'pre_match' | 'kickoff' | 'goal' | 'red_card' | 'full_time';
@@ -60,6 +61,7 @@ export interface NPlayer {
   number: number | null;
   nationality: string | null;
   age: number | null;
+  photoUrl?: string | null;
 }
 
 export interface NFixture {
@@ -82,6 +84,7 @@ export interface NFixture {
   venueName: string | null;
   venueCity: string | null;
   referee: string | null;
+  bsdLink?: { id: string; homeId: string; awayId: string; replacesId?: string };
 }
 
 export type EventType = 'GOAL' | 'CARD' | 'SUBST' | 'VAR';
@@ -139,6 +142,7 @@ export interface NFixtureAbsence {
   questionable: boolean;
   number?: number | null;
   position?: string | null;
+  photoUrl?: string | null;
 }
 
 /** FR09: thống kê cầu thủ trong trận. rating = null khi nguồn không chấm điểm (không phải 0 — BR02). */
@@ -203,7 +207,9 @@ export interface NFixtureDetail {
   shots?: NShot[] | null;
   heatmaps?: NPlayerHeatmap[] | null;
   /** Dữ liệu nguồn phụ có thể cập nhật điểm số mà không thay thế timeline. */
-  source?: 'pitchapi' | 'soccer-data';
+  source?: 'pitchapi' | 'bsd';
+  ratingSource?: string;
+  coordinatesSource?: string;
   formatVersion?: number;
 }
 
@@ -229,6 +235,24 @@ export interface NStandingRow {
   goalsFor: number;
   goalsAgainst: number;
   form: string | null;
+  live?: boolean;
+}
+
+export interface NSeasonLeader {
+  category: 'goals' | 'assists';
+  rank: number;
+  player: NPlayer;
+  team: NTeam;
+  value: number;
+  matches: number;
+}
+
+export interface NMeeting {
+  sourceId: string | null;
+  kickoffAt: string;
+  homeIsCurrentHome: boolean;
+  homeGoals: number;
+  awayGoals: number;
 }
 
 export interface FootballProvider {
@@ -246,15 +270,17 @@ export interface FootballProvider {
   getPlayerProfile?(playerProviderId: string): Promise<Pick<NPlayer, 'number' | 'position' | 'nationality'> & { photoUrl: string | null } | null>;
   /** null = thể thức hoặc nguồn không hỗ trợ bảng xếp hạng */
   getStandings(competitionProviderId: string, seasonYear: number): Promise<NStandingRow[] | null>;
+  getSeasonLeaders?(competitionProviderId: string, seasonYear: number, teamProviderId?: string): Promise<NSeasonLeader[] | null>;
   getSquad(teamProviderId: string): Promise<NPlayer[] | null>;
   /** Tên nguồn của điểm đánh giá cầu thủ, ghi rõ trên giao diện (FR09). */
   readonly ratingSourceLabel: string;
   /** null = nguồn không có endpoint dự đoán cho trận này (FR13). */
   getPrediction(fixtureProviderId: string): Promise<NSourcePrediction | null>;
   readonly supportsPredictions: boolean;
+  readonly predictionSourceLabel?: string;
   /**
    * P2 (FR19/FR20): nhãn nguồn của dữ liệu tọa độ. Không khai báo / null = nguồn không có tọa độ
-   * (ví dụ API-Football không cung cấp vị trí cú sút hay heatmap) → ứng dụng báo "nguồn không hỗ trợ".
+   * → ứng dụng báo trạng thái theo khả năng của nguồn.
    */
   readonly coordinatesLabel?: string | null;
 }

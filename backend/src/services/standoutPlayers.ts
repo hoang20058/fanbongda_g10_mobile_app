@@ -1,5 +1,6 @@
 import { query } from '../db/pool.js';
-import { playerPhotoUrl } from './playerIdentity.js';
+import { playerIdentity, playerPhotoUrl } from './playerIdentity.js';
+import { BSD_LABEL } from '../providers/bsdMapping.js';
 
 interface StandoutRow {
   player_id: number | null;
@@ -22,6 +23,9 @@ interface StandoutRow {
 
 export async function standoutPlayers(scope: { teamId: number } | { seasonId: number }) {
   const teamScope = 'teamId' in scope;
+  const leaders = teamScope ? [] : await query<any>(`SELECT l.category,l.rank,l.value,l.matches,p.*,l.team_id,t.name AS team_name
+    FROM bsd_season_leaders l JOIN players p ON p.id=l.player_id JOIN teams t ON t.id=l.team_id
+    WHERE l.season_id=$1 ORDER BY CASE WHEN l.category='goals' THEN 0 ELSE 1 END,l.rank`, [scope.seasonId]);
   const rows = await query<StandoutRow>(
     `WITH appearances AS (
        SELECT ps.*, f.provider, f.kickoff_at, t.name AS team_name
@@ -34,9 +38,13 @@ export async function standoutPlayers(scope: { teamId: number } | { seasonId: nu
          AND ps.minutes > 0
      ), totals AS (
        SELECT team_id, player_key, COUNT(*)::int AS apps, COALESCE(SUM(goals), 0)::int AS goals,
-         COALESCE(SUM(assists), 0)::int AS assists, ROUND(AVG(rating), 2)::float AS avg_rating,
-         COUNT(rating)::int AS rated, MAX(rating_source) AS rating_source
+         COALESCE(SUM(assists), 0)::int AS assists
        FROM appearances GROUP BY team_id, player_key
+     ), ratings AS (
+       SELECT DISTINCT ON (team_id,player_key) team_id,player_key,rating_source,
+         ROUND(AVG(rating), 2)::float AS avg_rating, COUNT(*)::int AS rated
+       FROM appearances WHERE rating IS NOT NULL
+       GROUP BY team_id,player_key,rating_source ORDER BY team_id,player_key,COUNT(*) DESC,rating_source
      ), latest AS (
        SELECT DISTINCT ON (team_id, player_key) player_id, player_key, player_name, number,
          position, provider, team_id, team_name
@@ -46,8 +54,9 @@ export async function standoutPlayers(scope: { teamId: number } | { seasonId: nu
        COALESCE(l.number, CASE WHEN p.team_id = l.team_id THEN p.number END) AS number,
        COALESCE(l.position, p.position) AS position, l.provider,
        COALESCE(p.provider_id, CASE WHEN l.player_key LIKE 'p:%' THEN substring(l.player_key FROM 3) END) AS provider_id,
-       p.photo_url, l.team_id, l.team_name, a.apps, a.goals, a.assists, a.avg_rating, a.rated, a.rating_source
+       p.photo_url, l.team_id, l.team_name, a.apps, a.goals, a.assists, r.avg_rating, COALESCE(r.rated,0) AS rated, r.rating_source
      FROM totals a JOIN latest l USING (team_id, player_key)
+     LEFT JOIN ratings r USING (team_id, player_key)
      LEFT JOIN players p ON p.provider = l.provider AND p.provider_id = CASE
        WHEN l.player_key LIKE 'p:%' THEN substring(l.player_key FROM 3) END
      ORDER BY l.team_id, l.player_key`,
@@ -64,8 +73,11 @@ export async function standoutPlayers(scope: { teamId: number } | { seasonId: nu
     photoUrl: r.photo_url ?? playerPhotoUrl(r.provider, r.provider_id), teamId: r.team_id, teamName: r.team_name,
   });
   return [
-    ...(scorer ? [{ category: 'goals', label: 'Ghi bàn nhiều nhất', player: player(scorer), value: scorer.goals, detail: `${scorer.goals} bàn sau ${scorer.apps} trận`, source: null }] : []),
-    ...(assister ? [{ category: 'assists', label: 'Kiến tạo nhiều nhất', player: player(assister), value: assister.assists, detail: `${assister.assists} kiến tạo sau ${assister.apps} trận`, source: null }] : []),
+    ...leaders.map((item) => ({ category: `${item.category}-${item.rank}`,
+      label: `#${item.rank} ${item.category === 'goals' ? 'Ghi bàn' : 'Kiến tạo'}`, player: playerIdentity(item),
+      value: item.value, detail: `${item.value} ${item.category === 'goals' ? 'bàn' : 'kiến tạo'} sau ${item.matches} trận`, source: BSD_LABEL })),
+    ...(scorer && !leaders.some((item) => item.category === 'goals') ? [{ category: 'goals', label: 'Ghi bàn nhiều nhất', player: player(scorer), value: scorer.goals, detail: `${scorer.goals} bàn sau ${scorer.apps} trận`, source: null }] : []),
+    ...(assister && !leaders.some((item) => item.category === 'assists') ? [{ category: 'assists', label: 'Kiến tạo nhiều nhất', player: player(assister), value: assister.assists, detail: `${assister.assists} kiến tạo sau ${assister.apps} trận`, source: null }] : []),
     ...(rated ? [{ category: 'rating', label: 'Điểm trung bình cao nhất', player: player(rated), value: rated.avg_rating!, detail: `${rated.rated} trận có điểm`, source: rated.rating_source }] : []),
   ];
 }

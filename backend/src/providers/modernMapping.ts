@@ -62,3 +62,58 @@ export function eventKind(raw: string, own = false, penalty = false): Pick<NEven
     default: return null;
   }
 }
+
+export function teamKey(name: string) {
+  const key = keyOf(name.normalize('NFD').replace(/\p{Diacritic}/gu, ''));
+  switch (key) {
+    case 'manutd': case 'manunited': return 'manchesterunited';
+    case 'mancity': return 'manchestercity';
+    case 'newcastle': return 'newcastleunited';
+    case 'westham': return 'westhamunited';
+    case 'tottenham': case 'spurs': return 'tottenhamhotspur';
+    case 'wolves': case 'wolverhampton': return 'wolverhamptonwanderers';
+    case 'brighton': return 'brightonandhovealbion';
+    case 'nottingham': case 'nottmforest': return 'nottinghamforest';
+    case 'bournemouth': return 'afcbournemouth';
+    case 'brightonhovealbion': return 'brightonandhovealbion';
+    case 'athleticbilbao': case 'athleticclubdebilbao': return 'athleticclub';
+    case 'rcdceltadevigo': case 'celtadevigo': return 'celtavigo';
+    case 'realbetisbalompie': return 'realbetis';
+    case 'udlaspalmas': return 'laspalmas';
+    case 'realvalladolidcf': return 'realvalladolid';
+    case 'realracingclub': case 'racingdesantander': return 'racingsantander';
+    case 'deportivodelacoruna': case 'deportivolacoruna': return 'deportivoacoruna';
+    case 'fcbarcelona': return 'barcelona';
+    case 'malagacf': return 'malaga';
+    case 'levanteud': return 'levante';
+    case 'gironafc': return 'girona';
+    case 'fcbayernmunchen': return 'bayernmunchen';
+    case 'bayer04leverkusen': return 'bayerleverkusen';
+    case 'scfreiburg': return 'freiburg';
+    case 'svwerderbremen': return 'werderbremen';
+    case 'fcaugsburg': return 'augsburg';
+    case '1fsvmainz05': return 'mainz05';
+    case 'scpaderborn07': return 'paderborn';
+    case 'tsghoffenheim': return 'hoffenheim';
+    case 'sv07elversberg': return 'elversberg';
+    case 'fcschalke04': return 'schalke04';
+    case '1fcunionberlin': return 'unionberlin';
+    case 'borussiamgladbach': return 'borussiamonchengladbach';
+    case 'vflwolfsburg': return 'wolfsburg';
+    case '1fcheidenheim': case 'fcheidenheim': return 'heidenheim';
+    case 'fcstpauli': return 'stpauli';
+    case 'sporting': return 'sportingcp';
+    case 'clubbruggekv': return 'clubbrugge';
+    case 'vikingfk': return 'viking';
+    case 'rclens': return 'lens';
+    case 'skslaviapraha': return 'slaviaprague';
+    case 'skslovanbratislava': return 'slovanbratislava';
+    case 'olympiacosfc': return 'olympiacos';
+    case 'asmonaco': return 'monaco';
+    case 'olympiquedemarseille': return 'marseille';
+    case 'royaleunionsaintgilloise': case 'unionstgilloise': return 'unionsaintgilloise';
+    case 'afcajax': return 'ajax';
+    case 'qarabagfk': return 'qarabag';
+    default: return key;
+  }
+}

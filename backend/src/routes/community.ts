@@ -10,7 +10,7 @@ import { castVote, getVotes } from '../community/votes.js';
 import { queryOne } from '../db/pool.js';
 import { fixtureAbsences } from '../services/fixtureAbsences.js';
 import { archiveActiveFixture, archiveDemoEnabled, archivePlayerStats } from '../services/archiveDemo.js';
-import { fixturePlayerStats, playerProfile } from '../services/players.js';
+import { fixturePlayerStats, playerDossier, playerMatchHistory, playerProfile } from '../services/players.js';
 import { pitchData } from '../services/pitch.js';
 import { HttpError } from '../util/log.js';
 import { gateway } from '../ws/gateway.js';
@@ -32,6 +32,16 @@ async function ensureFixture(fixtureId: number) {
 // ------------------------------------------------------------------ FR09: cầu thủ
 communityRouter.get('/players/:id', async (req, res) => {
   res.json(await playerProfile(id(req.params.id)));
+});
+
+communityRouter.get('/players/:id/profile', async (req, res) => {
+  res.json(await playerDossier(id(req.params.id)));
+});
+
+communityRouter.get('/players/:id/matches', async (req, res) => {
+  const { offset, source } = z.object({ offset: z.coerce.number().int().min(0).max(10000).default(0),
+    source: z.enum(['bsd', 'local']).optional() }).parse(req.query);
+  res.json(await playerMatchHistory(id(req.params.id), offset, source));
 });
 
 communityRouter.get('/fixtures/:id/players', async (req, res) => {

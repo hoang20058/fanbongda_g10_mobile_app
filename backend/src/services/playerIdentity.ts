@@ -1,7 +1,8 @@
+import { bsdImage } from '../providers/bsdMapping.js';
+
 export function playerPhotoUrl(provider: string, playerProviderId: string | null): string | null {
-  return provider === 'api-football' && playerProviderId && /^\d+$/.test(playerProviderId)
-    ? `https://media.api-sports.io/football/players/${playerProviderId}.png`
-    : null;
+  const id = provider === 'pitchapi' ? playerProviderId?.match(/^bsd:(\d+)$/)?.[1] : null;
+  return id ? bsdImage('player', id) : null;
 }
 
 export function playerIdentity(row: {

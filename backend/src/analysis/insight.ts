@@ -9,7 +9,7 @@ import { HttpError, log } from '../util/log.js';
  * FR13 — nhận định trước trận.
  *  - Phần nhận định là mô tả định tính từ phong độ, đối đầu, bảng xếp hạng (không tự sinh xác suất).
  *  - Phần trăm thắng/hòa/thua CHỈ hiển thị khi lấy được từ endpoint dự đoán có nguồn rõ ràng
- *    (API-Football /predictions). Nguồn không hỗ trợ → báo "chưa có dự đoán".
+ *    từ nhà cung cấp có dữ liệu dự đoán.
  */
 
 const nf = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 1 });
@@ -22,8 +22,8 @@ export async function sourcePrediction(fixtureId: number) {
   if (!p.supportsPredictions || f.provider !== p.name) return { available: false, reason: 'not_supported' as const };
 
   const cached = await queryOne<any>(
-    `SELECT * FROM source_predictions WHERE fixture_id = $1 AND fetched_at > now() - ($2::int * interval '1 hour')`,
-    [fixtureId, PREDICTION_CACHE_HOURS],
+    `SELECT * FROM source_predictions WHERE fixture_id = $1 AND provider = $3 AND fetched_at > now() - ($2::int * interval '1 hour')`,
+    [fixtureId, PREDICTION_CACHE_HOURS, p.predictionSourceLabel ?? p.name],
   );
   let row = cached;
   if (!row && !providerHealth.isQuotaExhausted()) {
@@ -31,9 +31,9 @@ export async function sourcePrediction(fixtureId: number) {
       const pred = await p.getPrediction(f.provider_id);
       row = await queryOne<any>(
         `INSERT INTO source_predictions (fixture_id, provider, available, payload, fetched_at) VALUES ($1,$2,$3,$4,now())
-         ON CONFLICT (fixture_id) DO UPDATE SET available = EXCLUDED.available, payload = EXCLUDED.payload, fetched_at = now()
+         ON CONFLICT (fixture_id) DO UPDATE SET provider = EXCLUDED.provider, available = EXCLUDED.available, payload = EXCLUDED.payload, fetched_at = now()
          RETURNING *`,
-        [fixtureId, p.name, pred !== null, pred ? JSON.stringify(pred) : null],
+        [fixtureId, p.predictionSourceLabel ?? p.name, pred !== null, pred ? JSON.stringify(pred) : null],
       );
     } catch (e) {
       if (e instanceof QuotaExceededError) providerHealth.quotaExhausted(e.message);
@@ -46,7 +46,7 @@ export async function sourcePrediction(fixtureId: number) {
   return {
     available: true,
     reason: null,
-    source: 'API-Football',
+    source: p.predictionSourceLabel ?? p.name,
     percent: { home: d.percentHome, draw: d.percentDraw, away: d.percentAway },
     advice: d.advice,
     winnerName: d.winnerName,

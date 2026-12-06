@@ -27,6 +27,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -105,22 +106,22 @@ fun PlayerScreen(id: Long, nav: Nav) {
             when (val s = state) {
                 UiState.Loading -> LoadingView()
                 is UiState.Error -> ErrorView(s.message, onRetry = vm::load)
-                is UiState.Success -> PlayerContent(s.data, onTeam = { nav.team(it) }, onFixture = { nav.match(it) })
+                is UiState.Success -> PlayerContent(s.data, onTeam = nav::team, onFixture = nav::match, onProfile = { nav.playerDossier(id) })
             }
         }
     }
 }
 
 @Composable
-private fun PlayerContent(d: PlayerProfileResponse, onTeam: (Long) -> Unit, onFixture: (Long) -> Unit) {
+private fun PlayerContent(d: PlayerProfileResponse, onTeam: (Long) -> Unit, onFixture: (Long) -> Unit, onProfile: () -> Unit) {
     val p = d.player
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
         item {
             Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                PlayerAvatar(p.name, p.photoUrl, p.number, Modifier.size(64.dp))
+                PlayerAvatar(p.name, p.photoUrl, p.number, Modifier.size(64.dp).clickable(onClickLabel = "Xem hồ sơ cầu thủ", onClick = onProfile))
                 Spacer(Modifier.width(16.dp))
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(p.name, style = MaterialTheme.typography.titleLarge)
+                    Text(p.name, Modifier.clickable(onClickLabel = "Xem hồ sơ cầu thủ", onClick = onProfile), style = MaterialTheme.typography.titleLarge)
                     Text(
                         listOfNotNull(
                             Fmt.position(p.position).ifBlank { null },
@@ -141,6 +142,7 @@ private fun PlayerContent(d: PlayerProfileResponse, onTeam: (Long) -> Unit, onFi
                 }
             }
         }
+        item { TextButton(onClick = onProfile, modifier = Modifier.padding(horizontal = 12.dp)) { Text("Xem hồ sơ chi tiết") } }
 
         item { SectionTitle("Thống kê mùa giải") }
         if (d.season.isEmpty()) {

@@ -4,7 +4,7 @@ import type { NFixtureDetail } from '../providers/types.js';
 import { gateway } from '../ws/gateway.js';
 import { log } from '../util/log.js';
 import { foldVi } from '../util/text.js';
-import { fixtureDetail, type EventDTO, type FixtureDetailDTO, type FixtureSummaryDTO } from './fixtures.js';
+import { currentProvider, fixtureDetail, type EventDTO, type FixtureDetailDTO, type FixtureSummaryDTO } from './fixtures.js';
 import { archivedCalendar } from './seasonCalendar.js';
 
 const minute = 60_000;
@@ -110,10 +110,10 @@ export function archivePlayerStats(id: number) {
   const players = snapshot?.players ?? [];
   const team = (providerId: string) => players.filter((p) => p.teamProviderId === providerId).map((p) => ({
     ...p, playerKey: p.playerProviderId ? `p:${p.playerProviderId}` : `n:${foldVi(p.name)}`,
-    ratingSource: p.rating === null ? null : 'API-Football',
+    ratingSource: p.rating === null ? null : snapshot?.ratingSource ?? 'PitchAPI',
   }));
   const ratingsAvailable = players.some((p) => p.rating !== null);
-  return { available: players.length > 0, ratingsAvailable, ratingSource: ratingsAvailable ? 'API-Football' : null,
+  return { available: players.length > 0, ratingsAvailable, ratingSource: ratingsAvailable ? snapshot?.ratingSource ?? 'PitchAPI' : null,
     home: snapshot ? team(snapshot.fixture.home.providerId) : [], away: snapshot ? team(snapshot.fixture.away.providerId) : [],
     previousHome: [], previousAway: [] };
 }
@@ -167,8 +167,8 @@ async function tick() {
 }
 
 export async function startArchiveDemo() {
-  const calendar = await archivedCalendar();
-  if (!calendar) throw new Error('Cần đồng bộ mùa cũ API-Football trước khi chạy demo theo giờ.');
+  const calendar = await archivedCalendar(true);
+  if (!calendar) throw new Error('Cần đồng bộ trận đã kết thúc trước khi chạy demo theo giờ.');
   const hhmm = process.env.FAN_ARCHIVE_TIME ?? '22:00';
   const speed = Number(process.env.FAN_ARCHIVE_SPEED ?? '30');
   if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(hhmm) || !Number.isInteger(speed) || speed < 1 || speed > 60) {
@@ -179,10 +179,10 @@ export async function startArchiveDemo() {
   const dayStart = Date.parse(`${day}T00:00:00+07:00`);
   const ids = await query<{ id: number }>(
     `SELECT f.id FROM fixtures f JOIN competitions c ON c.id = f.competition_id
-     WHERE f.provider = 'api-football' AND c.supported AND f.status_code = 'FT'
+     WHERE f.provider = $3 AND c.supported AND f.status_code = 'FT'
        AND f.kickoff_at >= $1 AND f.kickoff_at < $2 AND f.has_detail
      ORDER BY f.kickoff_at, f.id`,
-    [new Date(dayStart), new Date(dayStart + 24 * 60 * minute)],
+    [new Date(dayStart), new Date(dayStart + 24 * 60 * minute), currentProvider()],
   );
   for (const { id } of ids) {
     const original = await fixtureDetail(id);

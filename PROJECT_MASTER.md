@@ -8,9 +8,11 @@ Căn cứ yêu cầu là `Dac_ta_BTL_ung_dung_fan_the_thao.docx`, đặc tả BT
 
 ## 1. Tình trạng hiện tại
 
-**Bản v3.** PitchAPI là nguồn chính, Soccer Data bổ sung bảng xếp hạng, tình trạng vắng mặt và tỉ số dự phòng. Bản này đã kiểm chứng lịch thật của Premier League, La Liga, Bundesliga và C1, tổng cộng 2.465 trận cho mùa `2026/2027` và `2025/2026` tại thời điểm kiểm tra. App mở giải ở mùa hiện tại và đổi đồng thời lịch, bảng xếp hạng, đội bóng và cầu thủ nổi bật khi chọn mùa trước.
+**Luồng dữ liệu.** Bzzoiro Sports Data (BSD) là nguồn chính. PitchAPI bổ sung tọa độ và dự phòng. App mở Premier League, La Liga, Bundesliga và C1 ở mùa hiện tại. Khi chọn mùa trước, lịch, bảng xếp hạng, đội bóng và cầu thủ nổi bật đổi theo mùa.
 
-**Kế hoạch tiếp theo.** Tối nay chốt phương án thay Soccer Data bằng Bzzoiro Sports Data (BSD), đưa BSD lên làm nguồn chính và dùng PitchAPI để bổ sung chi tiết trận, dự phòng live.
+**Bản v4.** Có đồng bộ bù khi backend khởi động lại, tab BXH đúng mùa của trận, đối đầu từ BSD và hồ sơ chi tiết cầu thủ.
+
+**Kế hoạch tiếp theo.** Nghiệm thu trên điện thoại với một trận thật, kiểm tra WebSocket, FCM nền và độ phủ hồ sơ cầu thủ theo tài khoản nguồn.
 
 | Phạm vi | Mã hiện có | Phần còn cần |
 | --- | --- | --- |
@@ -34,11 +36,13 @@ Các đường dẫn Android trong cột thứ ba bắt đầu từ `android/app
 | Ưu tiên trận của đội và giải yêu thích | [routes/me.ts](backend/src/routes/me.ts) → `GET /api/me/follows` | `ui/matches/MatchesScreen.kt` → `FixtureGroups`, `data/Repositories.kt` → `AccountRepository` |
 | Ngày cuối mùa và đồng hồ demo dùng dữ liệu thật | [seasonCalendar.ts](backend/src/services/seasonCalendar.ts), [archiveDemo.ts](backend/src/services/archiveDemo.ts), [demo-mode.mjs](backend/scripts/demo-mode.mjs) | `ui/common/ArchiveClockBanner.kt`, `ui/matches/MatchesViewModel.kt`, `data/LiveSocket.kt` |
 | Mất kết nối, tỉ số và timeline không nhảy | [sync/worker.ts](backend/src/sync/worker.ts) → `syncLive`, [fixtureSync.ts](backend/src/sync/fixtureSync.ts), [pipeline.ts](backend/src/sync/pipeline.ts), [ws/gateway.ts](backend/src/ws/gateway.ts) | `data/LiveSocket.kt`, `ui/match/MatchDetailViewModel.kt`, `ui/match/TimelineTab.kt` |
-| Đổi nguồn, lỗi API, hạn mức | [config.ts](backend/src/config.ts), [providers/index.ts](backend/src/providers/index.ts), [apiFootball.ts](backend/src/providers/apiFootball.ts), [sync/health.ts](backend/src/sync/health.ts), [demo-mode.mjs](backend/scripts/demo-mode.mjs) | `ui/common/LiveBanner.kt` và dữ liệu từ `GET /api/meta` |
+| Đổi nguồn, lỗi API, hạn mức | [config.ts](backend/src/config.ts), [bsdProvider.ts](backend/src/providers/bsdProvider.ts), [pitchApi.ts](backend/src/providers/pitchApi.ts), [providerHttp.ts](backend/src/providers/providerHttp.ts) | `ui/common/LiveBanner.kt` và dữ liệu từ `GET /api/meta` |
 | Đổi tên đội, giờ đá, bàn thắng mock | [world.ts](backend/src/providers/replay/world.ts) → `TEAM_DEFS`, [replayProvider.ts](backend/src/providers/replay/replayProvider.ts) → `SCRIPTED_KICKOFF_OFFSET_MS`, `scriptedLiveMatch`, `genScript` | `ui/matches/`, `ui/match/` |
 | Đăng nhập, onboarding, yêu thích | [routes/auth.ts](backend/src/routes/auth.ts), [auth/auth.ts](backend/src/auth/auth.ts), [routes/me.ts](backend/src/routes/me.ts) | `data/SessionStore.kt`, `ui/profile/`, `ui/favorites/`, `ui/common/FollowSupport.kt` |
 | Đội, giải, cầu thủ, tìm kiếm | [routes/public.ts](backend/src/routes/public.ts), [services/players.ts](backend/src/services/players.ts), [routes/community.ts](backend/src/routes/community.ts) | `ui/team/`, `ui/competition/`, `ui/player/`, `ui/explore/` |
+| Lịch sử đối đầu, hồ sơ chi tiết cầu thủ | [services/fixtures.ts](backend/src/services/fixtures.ts), [bsdPlayerProfile.ts](backend/src/providers/bsdPlayerProfile.ts), [services/players.ts](backend/src/services/players.ts) | `ui/match/OverviewTab.kt`, `ui/player/PlayerDossierScreen.kt` |
 | Chọn mùa giải và đối chiếu ID hai nguồn | [coveredCompetitions.ts](backend/src/providers/coveredCompetitions.ts), [routes/public.ts](backend/src/routes/public.ts) → `seasonId` | `ui/competition/CompetitionScreen.kt`, `data/ApiService.kt` |
+| Làm mới BXH và thành tích khi mở | [seasonRefresh.ts](backend/src/services/seasonRefresh.ts), [seasonStandings.ts](backend/src/services/seasonStandings.ts), [routes/public.ts](backend/src/routes/public.ts) → `/api/fixtures/:id/standings` | `ui/match/MatchStandingsTab.kt`, `ui/competition/CompetitionScreen.kt`, `ui/team/TeamScreen.kt` |
 | Đội hình, ảnh cầu thủ, dự bị, vắng mặt và cầu thủ nổi bật | [fixtures.ts](backend/src/services/fixtures.ts), [playerIdentity.ts](backend/src/services/playerIdentity.ts), [fixtureAbsences.ts](backend/src/services/fixtureAbsences.ts), [standoutPlayers.ts](backend/src/services/standoutPlayers.ts) | `ui/match/LineupsTab.kt`, `ui/common/PlayerListItem.kt`, `ui/util/AbsenceReason.kt` |
 | Quyền thông báo, nhắc trận, push | [notifications/](backend/src/notifications/), [routes/me.ts](backend/src/routes/me.ts) | `ui/profile/NotificationSettingsScreen.kt`, `notifications/NotificationHelper.kt`, `notifications/Push.kt` |
 | Thống kê, tóm tắt và hỏi đáp | [services/fixtures.ts](backend/src/services/fixtures.ts), [analysis/](backend/src/analysis/) | `ui/match/OverviewTab.kt`, `StatsTab.kt`, `AnalysisTab.kt`, `ui/util/MetricGlossary.kt` |
@@ -57,7 +61,7 @@ Khi sửa API, đọc route để lấy phương thức, tham số và mã lỗi
 | --- | --- |
 | [android/](android/) | Một module `app` native với Kotlin, Jetpack Compose, Navigation Compose, Retrofit, OkHttp và DataStore cho phiên đăng nhập. Đặc tả cho phép chọn Kotlin native thay cho Flutter. Điểm vào UI là `FanAppRoot.kt`. |
 | [backend/](backend/) | Node.js, TypeScript và Express. REST, worker, quản trị web và WebSocket chạy chung tiến trình. `index.ts` chạy migration, khởi tạo admin, cache, FCM, HTTP và worker. |
-| [backend/src/providers/](backend/src/providers/) | Hợp đồng `FootballProvider`, các kiểu `NFixture`, `NFixtureDetail`, `NEvent`. PitchAPI là nguồn chính của luồng `dev` và `start`, Soccer Data bổ sung dữ liệu khi đủ điều kiện ghép, API-Football dùng cho dữ liệu cũ và replay dùng để kiểm thử. |
+| [backend/src/providers/](backend/src/providers/) | `FootballProvider` quy định hợp đồng chuẩn. BSD dùng cho luồng `dev` và `start`, PitchAPI bổ sung dữ liệu và dự phòng, replay dùng khi kiểm thử. |
 | [backend/src/sync/](backend/src/sync/) | Lịch đồng bộ, quản lý lỗi nguồn, lưu snapshot, đối chiếu sự kiện và xử lý sau khi dữ liệu được ghi. |
 | [backend/src/db/migrations/](backend/src/db/migrations/) | PostgreSQL lưu dữ liệu bền vững. Redis là cache tùy chọn và có cache trong bộ nhớ khi không cấu hình Redis hoặc kết nối Redis lúc khởi tạo thất bại. |
 | [backend/public/](backend/public/), [backend/test/](backend/test/), [reports/](reports/) | Trang admin, các kịch bản kiểm thử và báo cáo tiến độ. Mã và migration là căn cứ cho hành vi hiện tại. |
@@ -65,7 +69,7 @@ Khi sửa API, đọc route để lấy phương thức, tham số và mã lỗi
 
 ```mermaid
 flowchart LR
-    Source["PitchAPI, Soccer Data, API-Football hoặc replay"] --> Worker["Worker chuẩn hóa và đối chiếu"]
+    Source["BSD và PitchAPI"] --> Worker["Worker chuẩn hóa và đối chiếu"]
     Worker --> DB["PostgreSQL"]
     Worker --> Pipeline["Xử lý sau khi lưu"]
     Pipeline --> WS["WebSocket"]
@@ -78,7 +82,7 @@ flowchart LR
     FCM --> App
 ```
 
-1. **Đồng bộ.** `syncSchedule` tải giải, mùa, đội, lịch, bảng xếp hạng và bổ sung dữ liệu trận cũ. `syncLive` lấy chi tiết trận đang hoặc sắp diễn ra và một số trận vừa kết thúc để nhận đính chính. `fetchDetailNow` hỗ trợ trận chưa có chi tiết khi người dùng mở.
+1. **Đồng bộ.** [catchUp.ts](backend/src/sync/catchUp.ts) chạy nền khi backend khởi động, sau đó theo chu kỳ đồng bộ lịch. Worker đọc `sync_checkpoints.last_successful_sync_at`, đối chiếu lịch/kết quả BSD theo khoảng ngày và ID, rồi ghi mốc mới sau khi đủ các giải. `syncSchedule` tải giải, mùa, đội, lịch và bảng xếp hạng. `syncLive` kiểm tra trận đang hoặc sắp diễn ra mỗi 30 giây ở chế độ dữ liệu thật và theo dõi một số trận vừa kết thúc để nhận đính chính. `fetchDetailNow` hỗ trợ trận chưa có chi tiết khi người dùng mở.
 2. **Lưu và chống trùng.** `applyFixtureDetail` dùng transaction, snapshot hash và phiên bản dữ liệu. `eventKeyOf` và `reconcileEvents` đối chiếu bản cập nhật, gộp bản trùng, sửa phút và đánh dấu hủy để giữ lịch sử. Tỉ số tăng tự nó chưa đủ để gửi thông báo bàn thắng.
 3. **Hiển thị và phục hồi.** Android tải trạng thái ban đầu qua REST rồi đăng ký các mã trận quan tâm trên WebSocket. Bản tin chứa phiên bản. Khi có phiên bản mới, màn chi tiết tải lại dữ liệu cần thiết. Khi kết nối lại, app tải snapshot mới để bù các cập nhật đã lỡ.
 4. **Thông báo và phân tích.** Theo dõi chồng lặp được gộp theo người nhận. Nhắc trước trận được tính theo giờ mới khi nguồn đổi lịch. Outbox trong PostgreSQL hỗ trợ thử lại. Ứng dụng đang kết nối nhận WebSocket, còn push nền cần FCM đã cấu hình và quyền hệ điều hành. Tóm tắt có bản mẫu gắn phiên bản. LLM tùy chọn dùng dữ liệu trận, có timeout và kiểm tra số xuất hiện trong đầu vào.
@@ -89,6 +93,8 @@ flowchart LR
 | [002_p1.sql](backend/src/db/migrations/002_p1.sql) | Thống kê cầu thủ, dự đoán nguồn, câu hỏi, chat, báo cáo, reaction, dự đoán người dùng, sổ điểm, bình chọn và huy hiệu. |
 | [003_notion_p2.sql](backend/src/db/migrations/003_notion_p2.sql) | Bài tin và liên kết đội, cài đặt thông báo tin, đánh giá và báo cáo, cú sút và heatmap. |
 | [004_lineup_ratings.sql](backend/src/db/migrations/004_lineup_ratings.sql) | Chỉ mục tra lịch sử điểm cầu thủ theo mã nguồn. |
+| Migration 005–007 | Liên kết ID trận theo nguồn, làm mới hồ sơ cơ bản và theo dõi phiên bản chi tiết trận. |
+| Migration 008–010 | Liên kết đội/cầu thủ BSD, bảng dẫn đầu theo mùa, trạng thái làm mới BXH và mốc đồng bộ bù trong PostgreSQL. |
 
 **Quy ước cần giữ khi sửa.** Mã từ bên cung cấp gắn với nguồn và được ánh xạ sang ID nội bộ dùng trong API. Thời điểm lưu ở PostgreSQL theo UTC và được hiển thị theo múi giờ thiết bị. `null` biểu thị dữ liệu chưa có hoặc chưa hỗ trợ. Số `0` là giá trị đã biết. Dữ liệu mock, mẫu câu, nội dung AI, dự đoán nguồn và bình chọn cộng đồng có nguồn gốc riêng. Khóa của nguồn và LLM thuộc cấu hình backend.
 
@@ -104,13 +110,13 @@ flowchart LR
 | FR04 P0 | Có lịch theo ngày, hiển thị theo nhóm giải và lọc trạng thái. REST nhận `competitionId` và trang giải có lịch riêng. [routes/public.ts](backend/src/routes/public.ts), [ui/matches/](android/app/src/main/java/vn/btl/fanbongda/ui/matches/). | Màn Trận đấu hiện có bộ lọc trạng thái. Để xem riêng một giải, mở trang giải từ danh sách. |
 | FR05 P0/P1 | Tìm đội, giải và cầu thủ, chuẩn hóa tiếng Việt bỏ dấu. [routes/public.ts](backend/src/routes/public.ts), [ExploreScreen.kt](android/app/src/main/java/vn/btl/fanbongda/ui/explore/ExploreScreen.kt). | Phạm vi tìm kiếm là dữ liệu nguồn đã nhập. |
 | FR06 P0 | Chi tiết trận, đội hình khi có, timeline và cập nhật tự động qua WebSocket. Có trạng thái kết nối và thời điểm cập nhật. [services/fixtures.ts](backend/src/services/fixtures.ts), [ui/match/](android/app/src/main/java/vn/btl/fanbongda/ui/match/). | Độ mới phụ thuộc nguồn, polling và quota. Kiểm thử backend về snapshot chưa thay thế bài ngắt mạng trên điện thoại. |
-| FR07 P0 | Thống kê hai đội, đối đầu và phong độ từ dữ liệu đã nhập. [services/fixtures.ts](backend/src/services/fixtures.ts), [OverviewTab.kt](android/app/src/main/java/vn/btl/fanbongda/ui/match/OverviewTab.kt), [StatsTab.kt](android/app/src/main/java/vn/btl/fanbongda/ui/match/StatsTab.kt). | Hiển thị theo phạm vi trận có dữ liệu. Giữ trường thiếu là `null`. |
+| FR07 P0 | Đối đầu trong tab Tổng quan ưu tiên BSD, ghép trận đã lưu bằng ID nguồn và thống kê theo cặp đội. Phong độ đội dùng dữ liệu đã lưu. [services/fixtures.ts](backend/src/services/fixtures.ts), [OverviewTab.kt](android/app/src/main/java/vn/btl/fanbongda/ui/match/OverviewTab.kt). | Tối đa 10 trận đối đầu đã có kết quả trước trận đang xem. |
 | FR08 P0 | Trang đội và giải có thông tin, lịch, kết quả, mùa và bảng xếp hạng nếu thể thức hỗ trợ. [routes/public.ts](backend/src/routes/public.ts), [TeamScreen.kt](android/app/src/main/java/vn/btl/fanbongda/ui/team/TeamScreen.kt), [CompetitionScreen.kt](android/app/src/main/java/vn/btl/fanbongda/ui/competition/CompetitionScreen.kt). | Bảng xếp hạng, cầu thủ và thống kê mùa tùy nguồn. |
-| FR09 P1 | Hồ sơ, thống kê trận/mùa và điểm cầu thủ có nhãn nguồn. [services/players.ts](backend/src/services/players.ts), [PlayerScreen.kt](android/app/src/main/java/vn/btl/fanbongda/ui/player/PlayerScreen.kt). | Cần kiểm tra coverage thực tế. Điểm mock có nhãn nguồn riêng. |
+| FR09 P1 | Trang phong độ và hồ sơ mở rộng gồm tiểu sử, thống kê sự nghiệp và đội tuyển, nhật ký theo trang, chuyển nhượng và định giá. [services/players.ts](backend/src/services/players.ts), [PlayerDossierScreen.kt](android/app/src/main/java/vn/btl/fanbongda/ui/player/PlayerDossierScreen.kt). | Phạm vi phụ thuộc dữ liệu BSD. PitchAPI dự phòng hồ sơ cơ bản cho ID đã biết. |
 | FR10 P0 | Có định nghĩa chỉ số tiếng Việt biên soạn sẵn và hiển thị xG theo dữ liệu. [MetricGlossary.kt](android/app/src/main/java/vn/btl/fanbongda/ui/util/MetricGlossary.kt), [StatsTab.kt](android/app/src/main/java/vn/btl/fanbongda/ui/match/StatsTab.kt). | Định nghĩa không phụ thuộc LLM. |
 | FR11 P0 | Tóm tắt hiệp một, cả trận và mốc có thay đổi đáng kể. Lưu theo trận, mốc, phiên bản và nguồn. Có mẫu khi AI tắt hoặc lỗi. [pipeline.ts](backend/src/sync/pipeline.ts), [analysisService.ts](backend/src/analysis/analysisService.ts). | Kiểm tra số liệu giảm nguy cơ sai, vẫn cần đọc đối chiếu nội dung AI khi nghiệm thu. |
 | FR12 P1 | Hỏi đáp từ dữ liệu trận, có mốc dữ liệu và phản hồi khi thiếu thông tin. [qa.ts](backend/src/analysis/qa.ts), [AnalysisTab.kt](android/app/src/main/java/vn/btl/fanbongda/ui/match/AnalysisTab.kt). | Câu hỏi được giới hạn theo dữ liệu và quy tắc của trận. |
-| FR13 P1 | Nhận định định tính. Nếu có phần trăm thì lấy từ nguồn dự đoán và lưu đệm. [insight.ts](backend/src/analysis/insight.ts), [apiFootball.ts](backend/src/providers/apiFootball.ts). | Replay không cấp phần trăm. Cần xác minh endpoint dự đoán cho giải và mùa thật. |
+| FR13 P1 | Nhận định định tính và xác suất từ BSD khi có. [insight.ts](backend/src/analysis/insight.ts), [bsdProvider.ts](backend/src/providers/bsdProvider.ts). | Cần kiểm tra độ phủ dữ liệu dự đoán với token BSD. |
 | FR14 P0/P2 | P0 có diễn giải sự kiện từ trường đã xác nhận. [EventText.kt](android/app/src/main/java/vn/btl/fanbongda/ui/util/EventText.kt), [TimelineTab.kt](android/app/src/main/java/vn/btl/fanbongda/ui/match/TimelineTab.kt). | P2 chi tiết phạm lỗi hoặc VAR từ tường thuật chưa có nguồn và luồng riêng. |
 | FR15 P1 | Chat theo trận, lịch sử phân trang, lưu trước khi phát, reaction gộp, giới hạn gửi, báo cáo và kiểm duyệt. [chat.ts](backend/src/community/chat.ts), [DiscussionTab.kt](android/app/src/main/java/vn/btl/fanbongda/ui/match/DiscussionTab.kt), [admin.html](backend/public/admin.html). | Kiểm thử nhiều thiết bị là bước nghiệm thu giao diện. |
 | FR16 P1 | Một dự đoán mỗi người mỗi trận. Backend khóa theo giờ hoặc trạng thái bắt đầu. [predictions.ts](backend/src/community/predictions.ts), [PredictionTab.kt](android/app/src/main/java/vn/btl/fanbongda/ui/match/PredictionTab.kt). | Giữ logic khóa và chấm điểm ở server khi sửa UI. |
@@ -124,7 +130,7 @@ flowchart LR
 | ID | Nơi kiểm tra |
 | --- | --- |
 | BR01 | Polling và giới hạn phạm vi ở [worker.ts](backend/src/sync/worker.ts) và [config.ts](backend/src/config.ts). WebSocket chuyển dữ liệu đã xử lý tới app. |
-| BR02 | Kiểu chuẩn ở [types.ts](backend/src/providers/types.ts), ánh xạ thật ở [apiFootball.ts](backend/src/providers/apiFootball.ts), DTO và UI thống kê ở mục 2. |
+| BR02 | Kiểu chuẩn ở [types.ts](backend/src/providers/types.ts), ánh xạ thật ở [bsdMapping.ts](backend/src/providers/bsdMapping.ts), DTO và UI thống kê ở mục 2. |
 | BR03, BR04 | [fixtureSync.ts](backend/src/sync/fixtureSync.ts) cập nhật và chống trùng. [pipeline.ts](backend/src/sync/pipeline.ts) quyết định gửi bàn thắng/đính chính, xóa cache và phát WebSocket. |
 | BR05 | [predictions.ts](backend/src/community/predictions.ts) dùng kết quả 90 phút, khóa kết quả theo phiên bản và cập nhật sổ điểm/huy hiệu khi nguồn sửa. |
 | BR06 | [analysis/](backend/src/analysis/) và các tab Phân tích, Dự đoán, Sân đấu hiển thị loại và nguồn thông tin. |
@@ -145,7 +151,7 @@ flowchart LR
 ## 5. Chạy với dữ liệu thật và kiểm thử bằng mock
 
 1. **Cơ sở dữ liệu.** Ở gốc repo chạy `docker compose up -d`, hoặc dùng PostgreSQL sẵn có với cơ sở dữ liệu riêng cho dự án. Mã dùng driver `pg` và migration PostgreSQL, vì vậy cần PostgreSQL kể cả khi máy đã có MySQL Server. Redis tùy chọn.
-2. **Backend.** Trong `backend/`, chạy `npm.cmd ci` trên Windows, tạo `.env` từ [mẫu cấu hình](backend/.env.example) nếu là máy mới rồi thiết lập `DATABASE_URL`. Điền khóa PitchAPI và Soccer Data vào `.env.providers` theo [mẫu](backend/.env.providers.example). Chạy `npm.cmd run dev` hoặc `npm.cmd start`. Kiểm tra `http://localhost:3000/health` và xác nhận `dataMode=pitchapi` ở `http://localhost:3000/api/meta`.
+2. **Backend.** Trong `backend/`, chạy `npm.cmd ci` trên Windows, tạo `.env` từ [mẫu cấu hình](backend/.env.example) nếu là máy mới rồi thiết lập `DATABASE_URL`. Điền `BSD_API_KEY` và giữ `PITCHAPI_KEY` nếu đã có trong `.env.providers` theo [mẫu](backend/.env.providers.example). Chạy `npm.cmd run dev` hoặc `npm.cmd start`. Kiểm tra `dataMode=bsd` ở `http://localhost:3000/api/meta`.
 3. **Android.** Mở `android/` trong Android Studio. Mã hiện tại dùng JDK 17, SDK compile/target 35, min API 26. Bản debug tự tìm IP và cổng backend qua UDP `30303` trên cùng LAN, xác nhận bằng `/health`, rồi dùng chung địa chỉ cho REST và WebSocket. Emulator có URL dự phòng `http://10.0.2.2:3000/`. Tìm phần xử lý trong [LanBackendDiscovery.kt](android/app/src/main/java/vn/btl/fanbongda/data/LanBackendDiscovery.kt) và [lanDiscovery.ts](backend/src/lanDiscovery.ts).
 4. **Nếu điện thoại không tới backend.** Thử `http://<IP-LAN>:3000/api/meta` từ trình duyệt điện thoại. Kiểm tra quyền UDP `30303`, TCP cổng backend và thiết lập cách ly thiết bị trên Wi-Fi. Có thể đặt `api.baseUrl` và `api.lanDiscovery=false` trong `android/local.properties`, rồi Sync và Run lại. Discovery dành cho debug HTTP và backend chạy ngoài production. Bản dùng cấu hình [main](android/app/src/main/res/xml/network_security_config.xml) chỉ có ngoại lệ HTTP cho emulator và loopback.
 5. **Mở dữ liệu trên Android.** Trong **Khám phá → Giải đấu**, mở một giải và chọn mùa hiện tại hoặc mùa trước. Khi cần kiểm thử với kịch bản cố định, dừng backend và chạy `npm.cmd run demo:mock` trong phiên kiểm thử riêng.
@@ -159,7 +165,7 @@ flowchart LR
 | Tỉ số | Trong `scriptedLiveMatch`, sửa các sự kiện `GOAL` của đội nhà hoặc khách. Hiện trận kết thúc 2–1, bàn phút 54 bị VAR hủy. Với các trận sinh tự động, đọc `genScript` và tùy chọn `forceScore`. |
 | Chạy lại | Khởi động lại backend sau khi đổi mã. Nút phát lại ở `/admin` dùng mã đã nạp trong tiến trình và neo lại đồng hồ. Mỗi lượt phát lại xóa bình luận, reaction, dự đoán, bình chọn, đánh giá và các dữ liệu replay liên quan của lượt cũ. |
 
-**Nguồn thật.** [pitchApi.ts](backend/src/providers/pitchApi.ts) đồng bộ mùa hiện tại và mùa trước cho Premier League, La Liga, Bundesliga và C1. [coveredCompetitions.ts](backend/src/providers/coveredCompetitions.ts) liên kết ID giải giữa hai nguồn. [soccerData.ts](backend/src/providers/soccerData.ts) bổ sung bảng xếp hạng và dự phòng tỉ số, trạng thái, thống kê đội cho các trận gần giờ đá khi PitchAPI bị giới hạn hoặc lỗi tạm thời. Backend giữ ID trận của PitchAPI, ghép nguồn phụ theo mùa, giờ đá và hai đội, rồi lưu liên kết vào `fixture_provider_links`. Trang giải truyền `seasonId` để tải lịch, bảng xếp hạng, đội bóng và cầu thủ nổi bật của mùa được chọn. Chạy `demo:legacy` để dùng dữ liệu API-Football cũ. Xem [README](README.md) và [config.ts](backend/src/config.ts) để tra biến cấu hình.
+**Nguồn thật.** [bsdProvider.ts](backend/src/providers/bsdProvider.ts) nhập hai mùa, bảng xếp hạng, top 5 ghi bàn và kiến tạo cùng dữ liệu live. [coveredCompetitions.ts](backend/src/providers/coveredCompetitions.ts) liên kết mã giải. [bsdIdentity.ts](backend/src/providers/bsdIdentity.ts) ghép và lưu ID nguồn trong PostgreSQL. Namespace `pitchapi` là khóa nội bộ giữ lại để bảo toàn ID đã lưu. `fixture_provider_links` ghi liên kết trận theo nguồn. Bảng `bsd_season_leaders` phục vụ tab nổi bật. [pitchApi.ts](backend/src/providers/pitchApi.ts) bổ sung tọa độ và dự phòng cho trận đã ghép. Khi vào trang giải, Android truyền `seasonId` để tải đúng mùa.
 
 **Phát lại riêng một trận.** Trong **Diễn biến → Phát lại trận thật**, Android dùng bản ghi đã tải và đồng hồ riêng với tốc độ ×15, ×30 hoặc ×60. Tỉ số trong lúc phát lại chỉ hiển thị nếu các bàn thắng đã lưu khớp với kết quả chính thức. Chế độ này phù hợp khi chỉ cần xem lại một timeline trên một thiết bị. [ArchivedMatchPlayback.kt](android/app/src/main/java/vn/btl/fanbongda/ui/match/ArchivedMatchPlayback.kt)
 
@@ -181,7 +187,7 @@ Tab **Đội hình** dùng sơ đồ sân hai nửa để trình bày đội hì
 | --- | --- |
 | 1. Đội hình xuất phát | Cầu thủ đá chính có tên, số áo, ảnh nếu có và điểm. Trước trận, điểm lấy từ lần ra sân gần nhất đã đồng bộ. Trong trận và sau trận, hiển thị điểm của trận đang xem. Dấu “–” biểu thị thiếu điểm. |
 | 2. Cầu thủ dự bị | Dùng hai tab tên đội bên dưới sơ đồ để xem danh sách dự bị của đội được chọn. |
-| 3. Cầu thủ vắng mặt | Hiển thị theo cùng tab đang chọn. Với trận PitchAPI gần giờ đá, [soccerData.ts](backend/src/providers/soccerData.ts) lấy báo cáo còn hiệu lực của hai đội đã ghép. App phân biệt trường hợp chưa chắc ra sân, hiển thị lý do khi nguồn có và ưu tiên đội hình chính thức nếu danh sách mâu thuẫn. |
+| 3. Cầu thủ vắng mặt | [bsdProvider.ts](backend/src/providers/bsdProvider.ts) lấy danh sách từ `unavailable_players` của trận. App hiển thị theo đội, lý do và tình trạng chưa chắc ra sân khi có. |
 
 Điểm trong trận được tải lại khi WebSocket báo phiên bản mới. Chạm cầu thủ mở hồ sơ hoặc thẻ thông tin nếu hồ sơ chưa đồng bộ. Lý do vắng mặt phổ biến có bản dịch tiếng Việt. Backend lấy thông tin vắng mặt khi mở tab và lưu đệm để hạn chế gọi nguồn. [LineupsTab.kt](android/app/src/main/java/vn/btl/fanbongda/ui/match/LineupsTab.kt), [players.ts](backend/src/services/players.ts), [fixtureAbsences.ts](backend/src/services/fixtureAbsences.ts).
 
@@ -192,13 +198,15 @@ Các danh sách cầu thủ dùng [PlayerListItem.kt](android/app/src/main/java/
 | Test backend | Kịch bản đã viết trong nguồn |
 | --- | --- |
 | [api.test.ts](backend/test/api.test.ts) | 6 ca cho REST, xác thực, yêu thích, thông báo, lịch/tìm kiếm và bản tin WebSocket. |
-| [api_football.test.ts](backend/test/api_football.test.ts) | 9 ca mô phỏng phản hồi HTTP cho `id`/`ids`, lỗi xác thực/quota và giới hạn request. |
+| [bsd.test.ts](backend/test/bsd.test.ts) | Kiểm tra giữ ID trận khi ghép BSD, lưu bảng xếp hạng, cầu thủ dẫn đầu và dự phòng PitchAPI khi BSD trả `429`. |
+| [catch_up.test.ts](backend/test/catch_up.test.ts) | Kiểm tra khôi phục kết quả, đổi lịch theo ID và giữ mốc cũ khi một giải gặp lỗi. |
+| [player_history.test.ts](backend/test/player_history.test.ts) | Kiểm tra đối đầu đổi sân, ghép trận, hồ sơ và phân trang lịch sử thi đấu. |
 | [replay.test.ts](backend/test/replay.test.ts) | 7 ca cho phát lại cả trận, VAR, đính chính, thông báo, phân tích và bảng xếp hạng. |
 | [scenarios.test.ts](backend/test/scenarios.test.ts) | 17 ca cho nghiệp vụ chống trùng, đổi lịch, dữ liệu thiếu, lỗi nguồn/AI và snapshot. |
 | [p1.test.ts](backend/test/p1.test.ts) | 17 ca cho dự đoán, điểm, bình chọn, chat, hỏi đáp, điểm và theo dõi cầu thủ. |
 | [notion_p2.test.ts](backend/test/notion_p2.test.ts) | 8 ca cho tin, đánh giá và tính nhất quán của tọa độ mẫu. |
 
-Build Android debug và **64 ca test backend** đã qua cho v3. Đã đối chiếu API hai mùa của bốn giải với dữ liệu thật và kiểm tra đội hình, ảnh, điểm của trận Arsenal–Everton. Bảng xếp hạng C1 và Bundesliga mùa trước còn thiếu ở thời điểm kiểm tra do hạn mức Soccer Data. Cầu thủ nổi bật được tính từ các trận đã có thống kê cầu thủ.
+Bản v4 đã kiểm tra API BXH C1 và BXH tạm tính La Liga với dữ liệu thật trên backend cục bộ. Đối đầu và hồ sơ mở rộng có kiểm thử tích hợp với phản hồi theo đặc tả nguồn. Cần xác minh độ phủ các mục hồ sơ qua tài khoản nguồn và kiểm tra giao diện trên điện thoại.
 
 Khi chạy `npm.cmd test`, cấu hình `TEST_DATABASE_URL` trỏ tới PostgreSQL test riêng, mặc định `fanthethao_test`. Helper kiểm thử **xóa schema `public` của cơ sở dữ liệu đích** để tạo lại migration. [setup-env.ts](backend/test/setup-env.ts), [helpers.ts](backend/test/helpers.ts), [package.json](backend/package.json).
 

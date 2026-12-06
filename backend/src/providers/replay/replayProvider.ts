@@ -33,7 +33,7 @@ import { buildTeams, mulberry32, pick, poisson, ReplayTeam, Rng } from './world.
  * Ngoài ra: một trận đổi giờ (để kiểm tra lịch nhắc), một trận hoãn, một trận bị hủy,
  * một trận cúp kết thúc bằng luân lưu, mùa trước thiếu thống kê/đội hình (BR02).
  *
- * Như API-Football, nguồn này KHÔNG cấp mã sự kiện ổn định → backend phải dùng dấu vân tay (BR04).
+ * Nguồn này không cấp mã sự kiện ổn định nên backend dùng dấu vân tay (BR04).
  */
 
 type Side = 'home' | 'away';

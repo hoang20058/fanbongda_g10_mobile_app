@@ -25,6 +25,9 @@ interface ApiService {
     @GET("api/fixtures/{id}")
     suspend fun fixture(@Path("id") id: Long): FixtureDetail
 
+    @GET("api/fixtures/{id}/standings")
+    suspend fun fixtureStandings(@Path("id") id: Long): StandingsResponse
+
     @GET("api/fixtures/{id}/h2h")
     suspend fun headToHead(@Path("id") id: Long): H2HResponse
 
@@ -96,6 +99,12 @@ interface ApiService {
     // ================= P1
     @GET("api/players/{id}")
     suspend fun player(@Path("id") id: Long): PlayerProfileResponse
+
+    @GET("api/players/{id}/profile")
+    suspend fun playerDossier(@Path("id") id: Long): PlayerDossier
+
+    @GET("api/players/{id}/matches")
+    suspend fun playerMatchHistory(@Path("id") id: Long, @Query("offset") offset: Int, @Query("source") source: String?): PlayerMatchHistory
 
     @GET("api/fixtures/{id}/players")
     suspend fun fixturePlayers(@Path("id") id: Long): FixturePlayersResponse

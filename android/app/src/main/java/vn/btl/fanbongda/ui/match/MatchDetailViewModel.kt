@@ -16,6 +16,7 @@ import vn.btl.fanbongda.data.FixtureDetail
 import vn.btl.fanbongda.data.FixturePlayersResponse
 import vn.btl.fanbongda.data.H2HResponse
 import vn.btl.fanbongda.data.LiveSocket
+import vn.btl.fanbongda.data.StandingsResponse
 import vn.btl.fanbongda.ui.common.UiState
 
 /**
@@ -41,10 +42,13 @@ class MatchDetailViewModel(private val id: Long, private val c: AppContainer) : 
 
     private val _absences = MutableStateFlow<UiState<FixtureAbsencesResponse>>(UiState.Loading)
     val absences: StateFlow<UiState<FixtureAbsencesResponse>> = _absences.asStateFlow()
+    private val _standings = MutableStateFlow<UiState<StandingsResponse>>(UiState.Loading)
+    val standings = _standings.asStateFlow()
 
     private var detailJob: Job? = null
     private var playersJob: Job? = null
     private var absencesJob: Job? = null
+    private var standingsJob: Job? = null
     private var reloadQueued = false
     private var lastStatusGroup: String? = null
 
@@ -117,6 +121,23 @@ class MatchDetailViewModel(private val id: Long, private val c: AppContainer) : 
         playersJob = viewModelScope.launch {
             (c.football.fixturePlayers(id) as? ApiResult.Ok)?.let { _players.value = it.data }
         }
+    }
+
+    fun loadStandings(silent: Boolean = false) {
+        if (standingsJob?.isActive == true) return
+        if (!silent) _standings.value = UiState.Loading
+        standingsJob = viewModelScope.launch {
+            when (val result = c.football.fixtureStandings(id)) {
+                is ApiResult.Ok -> _standings.value = UiState.Success(result.data)
+                is ApiResult.Err -> if (_standings.value !is UiState.Success) _standings.value = UiState.Error(result.message, result.offline)
+            }
+        }
+    }
+
+    fun refreshStandingsWhileActive() {
+        val table = (_standings.value as? UiState.Success)?.data
+        val isLive = (_detail.value as? UiState.Success)?.data?.fixture?.status?.isLive == true
+        if (isLive || table?.liveUpdates == true) loadStandings(silent = true)
     }
 
     fun loadAbsences() {

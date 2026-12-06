@@ -181,11 +181,20 @@ data class FixtureDetail(
 @Serializable
 data class H2HBlock(
     val matches: List<FixtureSummary> = emptyList(),
+    val meetings: List<H2HMeeting> = emptyList(),
+    val source: String? = null,
     val sampleSize: Int = 0,
     val homeWins: Int = 0,
     val draws: Int = 0,
     val awayWins: Int = 0,
     val scope: String = "",
+)
+
+@Serializable
+data class H2HMeeting(
+    val key: String, val fixtureId: Long? = null, val kickoffAt: String,
+    val home: TeamRef, val away: TeamRef, val homeGoals: Int, val awayGoals: Int,
+    val competitionName: String? = null,
 )
 
 @Serializable
@@ -283,6 +292,7 @@ data class StandingRow(
     val goalDiff: Int,
     val points: Int,
     val form: String? = null,
+    val live: Boolean = false,
 )
 
 @Serializable
@@ -294,6 +304,8 @@ data class StandingsResponse(
     val reason: String? = null,
     val groups: List<StandingGroup> = emptyList(),
     val updatedAt: String? = null,
+    val provisional: Boolean = false,
+    val liveUpdates: Boolean = false,
 )
 
 @Serializable
@@ -322,6 +334,7 @@ data class SeasonStat(
     val goalsFor: Int,
     val goalsAgainst: Int,
     val points: Int,
+    val provisional: Boolean = false,
 )
 
 @Serializable
@@ -361,7 +374,7 @@ data class StandoutPlayer(
 )
 
 @Serializable
-data class StandoutResponse(val items: List<StandoutPlayer> = emptyList())
+data class StandoutResponse(val items: List<StandoutPlayer> = emptyList(), val liveUpdates: Boolean = false)
 
 @Serializable
 data class TeamResponse(
@@ -371,6 +384,7 @@ data class TeamResponse(
     val standout: List<StandoutPlayer> = emptyList(),
     val standoutScope: String = "",
     val squad: Squad = Squad(),
+    val liveUpdates: Boolean = false,
 )
 
 @Serializable
@@ -588,6 +602,54 @@ data class PlayerProfileResponse(
     val seasonScope: String = "",
     val matches: List<PlayerMatch> = emptyList(),
 )
+
+@Serializable
+data class PlayerDossier(
+    val player: PlayerInfo, val source: String? = null, val bio: PlayerBio? = null,
+    val currentValueEur: Long? = null, val values: List<PlayerMarketValue> = emptyList(),
+    val career: List<PlayerCareerSeason> = emptyList(), val transfers: List<PlayerTransfer> = emptyList(),
+    val nationalRecord: PlayerNationalRecord? = null,
+)
+
+@Serializable
+data class PlayerClub(val name: String, val logoUrl: String? = null)
+
+@Serializable
+data class PlayerBio(
+    val positions: List<String> = emptyList(), val birthDate: String? = null,
+    val heightCm: Int? = null, val weightKg: Int? = null, val preferredFoot: String? = null,
+    val currentClub: PlayerClub? = null, val nationalClub: PlayerClub? = null, val contractUntil: String? = null,
+    val availability: String? = null, val injuryReason: String? = null, val expectedReturn: String? = null,
+)
+
+@Serializable
+data class PlayerCareerSeason(
+    val seasonId: Long, val year: Int? = null, val competition: String? = null, val club: PlayerClub? = null,
+    val matches: Int? = null, val minutes: Int? = null, val goals: Int? = null, val assists: Int? = null, val rating: Double? = null,
+)
+
+@Serializable
+data class PlayerMarketValue(val date: String, val valueEur: Long)
+
+@Serializable
+data class PlayerTransfer(
+    val id: Long, val date: String? = null, val from: PlayerClub? = null, val to: PlayerClub? = null,
+    val feeEur: Long? = null, val feeDescription: String? = null,
+)
+
+@Serializable
+data class PlayerNationalRecord(val caps: Int? = null, val goals: Int? = null, val lastAppearance: String? = null)
+
+@Serializable
+data class PlayerHistoryMatch(
+    val id: String, val fixtureId: Long? = null, val kickoffAt: String? = null,
+    val home: PlayerClub? = null, val away: PlayerClub? = null, val homeGoals: Int? = null, val awayGoals: Int? = null,
+    val competition: String? = null, val minutes: Int? = null, val rating: Double? = null, val goals: Int? = null,
+    val assists: Int? = null, val yellow: Int? = null, val red: Int? = null,
+)
+
+@Serializable
+data class PlayerMatchHistory(val items: List<PlayerHistoryMatch> = emptyList(), val nextOffset: Int? = null, val source: String? = null)
 
 // ---------------- FR12: hỏi đáp thống kê
 @Serializable

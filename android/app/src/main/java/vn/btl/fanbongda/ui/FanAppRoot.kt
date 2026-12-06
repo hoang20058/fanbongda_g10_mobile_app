@@ -43,6 +43,7 @@ import vn.btl.fanbongda.ui.matches.MatchesScreen
 import vn.btl.fanbongda.ui.news.ArticleScreen
 import vn.btl.fanbongda.ui.news.NewsScreen
 import vn.btl.fanbongda.ui.player.PlayerScreen
+import vn.btl.fanbongda.ui.player.PlayerDossierScreen
 import vn.btl.fanbongda.ui.profile.LoginScreen
 import vn.btl.fanbongda.ui.profile.NotificationSettingsScreen
 import vn.btl.fanbongda.ui.profile.OnboardingScreen
@@ -73,6 +74,7 @@ object Routes {
     fun team(id: Long) = "team/$id"
     fun competition(id: Long) = "competition/$id"
     fun player(id: Long) = "player/$id"
+    fun playerDossier(id: Long) = "player/$id/profile"
     fun article(id: Long) = "article/$id"
 }
 
@@ -93,6 +95,7 @@ class Nav(private val nav: NavHostController) {
     fun team(id: Long) = nav.navigate(Routes.team(id)) { launchSingleTop = true }
     fun competition(id: Long) = nav.navigate(Routes.competition(id)) { launchSingleTop = true }
     fun player(id: Long) = nav.navigate(Routes.player(id)) { launchSingleTop = true }
+    fun playerDossier(id: Long) = nav.navigate(Routes.playerDossier(id)) { launchSingleTop = true }
     fun article(id: Long) = nav.navigate(Routes.article(id)) { launchSingleTop = true }
     fun route(route: String) = nav.navigate(route) { launchSingleTop = true }
     fun login() = nav.navigate(Routes.LOGIN) { launchSingleTop = true }
@@ -173,6 +176,9 @@ fun FanAppRoot(pendingRoute: StateFlow<String?>, onPendingHandled: () -> Unit) {
             }
             composable("player/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
                 PlayerScreen(entry.arguments?.getLong("id") ?: 0L, nav)
+            }
+            composable("player/{id}/profile", arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
+                PlayerDossierScreen(entry.arguments?.getLong("id") ?: 0L, nav)
             }
             composable("article/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
                 ArticleScreen(entry.arguments?.getLong("id") ?: 0L, nav)

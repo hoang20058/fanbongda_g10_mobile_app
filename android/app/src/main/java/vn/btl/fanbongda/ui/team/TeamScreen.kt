@@ -30,6 +30,7 @@ import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -42,6 +43,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -70,46 +73,73 @@ import vn.btl.fanbongda.ui.news.TeamNews
 
 /** FR08 — trang đội bóng: thông tin cơ bản, lịch và kết quả, thống kê mùa, danh sách cầu thủ (nếu có). */
 class TeamViewModel(private val id: Long, private val c: AppContainer) : ViewModel() {
+    private val owner = "team-$id"
     private val _team = MutableStateFlow<UiState<TeamResponse>>(UiState.Loading)
     val team: StateFlow<UiState<TeamResponse>> = _team.asStateFlow()
     private val _fixtures = MutableStateFlow<UiState<TeamFixturesResponse>>(UiState.Loading)
     val fixtures: StateFlow<UiState<TeamFixturesResponse>> = _fixtures.asStateFlow()
+    private var teamJob: Job? = null
+    private var fixturesJob: Job? = null
 
     init {
         load()
         viewModelScope.launch {
             c.liveSocket.fixtureUpdates.collect { update ->
-                if (c.football.meta.value?.archiveDemo == null) return@collect
                 val current = (_fixtures.value as? UiState.Success)?.data ?: return@collect
                 val old = (current.upcoming + current.results).find { it.id == update.id } ?: return@collect
                 if (old.status.group != update.status.group) {
-                    (c.football.teamFixtures(id) as? ApiResult.Ok)?.let { _fixtures.value = UiState.Success(it.data) }
+                    loadFixtures(silent = true)
                 } else {
                     _fixtures.value = UiState.Success(current.copy(
                         upcoming = current.upcoming.map { if (it.id == update.id) update else it },
                         results = current.results.map { if (it.id == update.id) update else it },
                     ))
                 }
+                if (old.status.group != update.status.group || old.score != update.score) loadTeam(silent = true)
             }
         }
     }
 
     fun load() {
-        _team.value = UiState.Loading
-        _fixtures.value = UiState.Loading
-        viewModelScope.launch {
-            _team.value = when (val r = c.football.team(id)) {
-                is ApiResult.Ok -> UiState.Success(r.data)
-                is ApiResult.Err -> UiState.Error(r.message, r.offline)
-            }
+        loadTeam()
+        loadFixtures()
+    }
+
+    fun refreshWhileActive() {
+        val data = (_team.value as? UiState.Success)?.data
+        val upcoming = (_fixtures.value as? UiState.Success)?.data?.upcoming.orEmpty()
+        if (data?.liveUpdates == true || upcoming.any { it.status.isLive }) {
+            loadTeam(silent = true)
+            loadFixtures(silent = true)
         }
-        viewModelScope.launch {
-            _fixtures.value = when (val r = c.football.teamFixtures(id)) {
-                is ApiResult.Ok -> UiState.Success(r.data)
-                is ApiResult.Err -> UiState.Error(r.message, r.offline)
+    }
+
+    private fun loadTeam(silent: Boolean = false) {
+        if (teamJob?.isActive == true) return
+        if (!silent) _team.value = UiState.Loading
+        teamJob = viewModelScope.launch {
+            when (val r = c.football.team(id)) {
+                is ApiResult.Ok -> _team.value = UiState.Success(r.data)
+                is ApiResult.Err -> if (_team.value !is UiState.Success) _team.value = UiState.Error(r.message, r.offline)
             }
         }
     }
+
+    private fun loadFixtures(silent: Boolean = false) {
+        if (fixturesJob?.isActive == true) return
+        if (!silent) _fixtures.value = UiState.Loading
+        fixturesJob = viewModelScope.launch {
+            when (val r = c.football.teamFixtures(id)) {
+                is ApiResult.Ok -> {
+                    _fixtures.value = UiState.Success(r.data)
+                    c.liveSocket.setInterest(owner, (r.data.upcoming + r.data.results.take(3)).map { it.id }.toSet())
+                }
+                is ApiResult.Err -> if (_fixtures.value !is UiState.Success) _fixtures.value = UiState.Error(r.message, r.offline)
+            }
+        }
+    }
+
+    override fun onCleared() { c.liveSocket.clearInterest(owner) }
 }
 
 private val POSITION_ORDER = listOf("Goalkeeper" to "Thủ môn", "Defender" to "Hậu vệ", "Midfielder" to "Tiền vệ", "Attacker" to "Tiền đạo")
@@ -122,6 +152,12 @@ fun TeamScreen(id: Long, nav: Nav) {
     val snackbar = remember { SnackbarHostState() }
     val follow = rememberFollowController(snackbar, nav)
     var tab by rememberSaveable { mutableIntStateOf(0) }
+    LaunchedEffect(id) {
+        while (true) {
+            delay(30_000)
+            vm.refreshWhileActive()
+        }
+    }
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
@@ -216,6 +252,7 @@ private fun SeasonStats(data: TeamResponse, onCompetition: (Long) -> Unit) {
             Card(onClick = { onCompetition(s.competitionId) }, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("${s.competitionName}${s.season?.let { " • Mùa $it" } ?: ""}", style = MaterialTheme.typography.titleMedium)
+                    if (s.provisional) Text("Thành tích tạm tính theo tỉ số hiện tại", style = MaterialTheme.typography.labelMedium)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Stat("Hạng", s.rank.toString())
                         Stat("Trận", s.played.toString())

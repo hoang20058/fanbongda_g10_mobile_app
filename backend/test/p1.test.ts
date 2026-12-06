@@ -303,7 +303,7 @@ describe('FR13 — nhận định trước trận', () => {
     const b = await preMatchInsight(r.fixtureId);
     assert.equal(a.prediction.available, true);
     assert.deepEqual((a.prediction as any).percent, { home: 45, draw: 30, away: 25 });
-    assert.equal((b.prediction as any).source, 'API-Football');
+    assert.equal((b.prediction as any).source, 'replay');
     assert.equal(fake.predictionCalls, 1);
   });
 });

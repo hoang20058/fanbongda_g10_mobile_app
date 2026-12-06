@@ -54,7 +54,7 @@ import vn.btl.fanbongda.ui.theme.LocalFanColors
 import vn.btl.fanbongda.ui.util.Fmt
 
 // Thảo luận và Dự đoán: P1; "Sân đấu": P2 (FR19/FR20); "Đánh giá": Notion mục 6
-private val TABS = listOf("Tổng quan", "Diễn biến", "Sân đấu", "Thống kê", "Đội hình", "Phân tích", "Thảo luận", "Dự đoán", "Đánh giá")
+private val TABS = listOf("Tổng quan", "Diễn biến", "Sân đấu", "Thống kê", "Đội hình", "BXH", "Phân tích", "Thảo luận", "Dự đoán", "Đánh giá")
 
 @Composable
 fun MatchDetailScreen(id: Long, nav: Nav) {
@@ -120,9 +120,10 @@ fun MatchDetailScreen(id: Long, nav: Nav) {
                             2 -> PitchTab(d)
                             3 -> StatsTab(d)
                             4 -> LineupsTab(d, vm, onPlayer = { nav.player(it) })
-                            5 -> AnalysisTab(d, vm)
-                            6 -> DiscussionTab(d, onLogin = { nav.login() })
-                            7 -> PredictionTab(d, onLogin = { nav.login() })
+                            5 -> MatchStandingsTab(d, vm, onTeam = { nav.team(it) })
+                            6 -> AnalysisTab(d, vm)
+                            7 -> DiscussionTab(d, onLogin = { nav.login() })
+                            8 -> PredictionTab(d, onLogin = { nav.login() })
                             else -> ReviewsTab(d, onLogin = { nav.login() })
                         }
                     }

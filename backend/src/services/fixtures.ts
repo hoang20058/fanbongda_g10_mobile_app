@@ -1,5 +1,7 @@
 import { config } from '../config.js';
 import { query, queryOne } from '../db/pool.js';
+import { BsdProvider } from '../providers/bsdProvider.js';
+import { getProvider } from '../providers/index.js';
 import { ADVANCED_STAT_KEYS, BASIC_STAT_KEYS, StatusGroup } from '../providers/types.js';
 import { providerHealth } from '../sync/health.js';
 import { foldVi, roundLabel } from '../util/text.js';
@@ -50,7 +52,7 @@ export function toSummary(r: any): FixtureSummaryDTO {
 }
 
 export function currentProvider() {
-  return config.dataMode;
+  return config.dataMode === 'replay' ? 'replay' : 'pitchapi';
 }
 
 export async function summaries(whereSql: string, params: unknown[], orderSql = 'f.kickoff_at ASC, f.id ASC', limit = 500): Promise<FixtureSummaryDTO[]> {
@@ -166,7 +168,7 @@ export async function fixtureDetail(id: number): Promise<FixtureDetailDTO | null
     playerId: profiles.get(p.providerId)?.id ?? null,
     playerKey: p.providerId ? `p:${p.providerId}` : `n:${foldVi(p.name)}`,
     grid: p.grid ?? null,
-    photoUrl: p.photoUrl ?? profiles.get(p.providerId)?.photo_url ?? playerPhotoUrl(r.provider, p.providerId),
+    photoUrl: profiles.get(p.providerId)?.photo_url ?? p.photoUrl ?? playerPhotoUrl(r.provider, p.providerId),
   });
   const lineupFor = (teamId: number): LineupDTO | null => {
     const l = lineupRows.find((x) => x.team_id === teamId);
@@ -214,24 +216,52 @@ export async function fixtureDetail(id: number): Promise<FixtureDetailDTO | null
 }
 
 /** FR07 — đối đầu và phong độ. Mọi tỉ lệ đều kèm phạm vi tính rõ ràng. */
-export async function headToHead(id: number, asOf?: Date) {
-  const f = await queryOne<any>('SELECT * FROM fixtures WHERE id = $1', [id]);
-  if (!f) return null;
-  const cutoff = asOf && asOf < f.kickoff_at ? asOf : f.kickoff_at;
+export async function headToHead(id: number, asOf?: Date, loadFromSource = false) {
+  const row = await queryOne(`${SUMMARY_SELECT} WHERE f.id = $1`, [id]);
+  if (!row) return null;
+  const f = toSummary(row);
+  const kickoff = new Date(f.kickoffAt);
+  const cutoff = asOf && asOf < kickoff ? asOf : kickoff;
   const finished = `f.status_group = 'finished' AND f.home_goals IS NOT NULL AND f.away_goals IS NOT NULL`;
   const meetings = await summaries(
     `${finished} AND f.provider = $1 AND f.kickoff_at < $2 AND f.id <> $3 AND
      ((f.home_team_id = $4 AND f.away_team_id = $5) OR (f.home_team_id = $5 AND f.away_team_id = $4))`,
-    [f.provider, cutoff, id, f.home_team_id, f.away_team_id],
-    'f.kickoff_at DESC',
-    5,
+    [row.provider, cutoff, id, f.home.id, f.away.id],
+    'f.kickoff_at DESC, f.id DESC',
+    10,
   );
+  const provider = getProvider();
+  const upstream = loadFromSource && !asOf && row.provider === 'pitchapi' && provider instanceof BsdProvider
+    ? await provider.getMeetings(row.provider_id, cutoff) : null;
+  const sourceIds = upstream?.matches.flatMap((m) => m.sourceId ? [m.sourceId] : []) ?? [];
+  const linked = sourceIds.length ? await query<{ source_fixture_id: string; fixture_id: number }>(
+    `SELECT source_fixture_id, fixture_id FROM fixture_provider_links WHERE source='bsd' AND source_fixture_id=ANY($1::text[])`, [sourceIds]) : [];
+  const history = meetings.map((m) => ({ key: `local:${m.id}`, fixtureId: m.id as number | null, kickoffAt: m.kickoffAt,
+    home: m.home, away: m.away, homeGoals: m.score.home!, awayGoals: m.score.away!, competitionName: m.competition.name as string | null }));
+  const sources = new Set<string>();
+  for (const m of upstream?.matches ?? []) {
+    const date = new Date(m.kickoffAt).toISOString();
+    const key = m.sourceId ? `bsd:${m.sourceId}` : `${date}:${m.homeIsCurrentHome}:${m.homeGoals}:${m.awayGoals}`;
+    if (sources.has(key)) continue;
+    sources.add(key);
+    const home = m.homeIsCurrentHome ? f.home : f.away;
+    const away = m.homeIsCurrentHome ? f.away : f.home;
+    const linkedId = linked.find((l) => l.source_fixture_id === m.sourceId)?.fixture_id;
+    const candidates = history.map((saved, index) => ({ saved, index })).filter(({ saved }) => saved.key.startsWith('local:') &&
+      (linkedId ? saved.fixtureId === linkedId : saved.kickoffAt.slice(0, 10) === date.slice(0, 10) && saved.home.id === home.id && saved.away.id === away.id));
+    const same = candidates.length === 1 ? candidates[0].index : -1;
+    const entry = { key, fixtureId: same >= 0 ? history[same].fixtureId : linkedId ?? null, kickoffAt: date, home, away,
+      homeGoals: m.homeGoals, awayGoals: m.awayGoals, competitionName: same >= 0 ? history[same].competitionName : null };
+    if (same >= 0) history[same] = entry;
+    else history.push(entry);
+  }
+  const results = history.sort((a, b) => b.kickoffAt.localeCompare(a.kickoffAt)).slice(0, loadFromSource ? 10 : 5);
   let homeWins = 0;
   let draws = 0;
   let awayWins = 0;
-  for (const m of meetings) {
-    const homeSideGoals = m.home.id === f.home_team_id ? m.score.home! : m.score.away!;
-    const awaySideGoals = m.home.id === f.home_team_id ? m.score.away! : m.score.home!;
+  for (const m of results) {
+    const homeSideGoals = m.home.id === f.home.id ? m.homeGoals : m.awayGoals;
+    const awaySideGoals = m.home.id === f.home.id ? m.awayGoals : m.homeGoals;
     if (homeSideGoals > awaySideGoals) homeWins++;
     else if (homeSideGoals === awaySideGoals) draws++;
     else awayWins++;
@@ -240,7 +270,7 @@ export async function headToHead(id: number, asOf?: Date) {
   const formOf = async (teamId: number) => {
     const list = await summaries(
       `${finished} AND f.provider = $1 AND f.kickoff_at < $2 AND f.id <> $3 AND (f.home_team_id = $4 OR f.away_team_id = $4)`,
-      [f.provider, cutoff, id, teamId],
+      [row.provider, cutoff, id, teamId],
       'f.kickoff_at DESC',
       5,
     );
@@ -265,13 +295,15 @@ export async function headToHead(id: number, asOf?: Date) {
 
   return {
     headToHead: {
-      matches: meetings,
-      sampleSize: meetings.length,
+      matches: meetings.slice(0, 5),
+      meetings: results,
+      source: upstream?.matches.length ? upstream.source : null,
+      sampleSize: results.length,
       homeWins,
       draws,
       awayWins,
-      scope: `${meetings.length} lần gặp nhau gần nhất (đã kết thúc)`,
+      scope: `${results.length} lần gặp nhau gần nhất (đã kết thúc)`,
     },
-    form: { home: await formOf(f.home_team_id), away: await formOf(f.away_team_id) },
+    form: { home: await formOf(f.home.id), away: await formOf(f.away.id) },
   };
 }

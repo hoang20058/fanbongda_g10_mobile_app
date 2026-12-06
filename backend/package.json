@@ -6,8 +6,7 @@
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "demo:mock": "node --import tsx scripts/demo-mode.mjs replay",
-    "demo:real": "node --import tsx scripts/demo-mode.mjs pitchapi",
-    "demo:legacy": "node --import tsx scripts/demo-mode.mjs api-football",
+    "demo:real": "node --import tsx scripts/demo-mode.mjs bsd",
     "demo:archive": "node --import tsx scripts/demo-mode.mjs archive",
     "start": "tsx src/index.ts",
     "build": "tsc -p tsconfig.json",

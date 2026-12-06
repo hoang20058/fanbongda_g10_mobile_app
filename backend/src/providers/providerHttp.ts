@@ -15,9 +15,10 @@ export class ProviderHttp {
   private slot = 0;
   private readonly recentSlots: number[] = [];
 
-  constructor(private source: string, private base: string, private key: string, private spacingMs: number, private perMinute?: number) {}
+  constructor(private source: string, private base: string, private key: string, private spacingMs: number,
+    private auth: 'token' | 'api-key' = 'api-key', private perMinute?: number) {}
 
-  async get<T>(path: string, parameters: Record<string, string> = {}): Promise<{ data: T; meta?: Record<string, unknown>; stale: boolean }> {
+  async get<T>(path: string, parameters: Record<string, string> = {}, revalidate = false): Promise<{ data: T; meta?: Record<string, unknown>; stale: boolean }> {
     if (!this.key) throw new SourceHttpError(401, 'KEY_NOT_CONFIGURED', this.source);
     if (this.retryAt > Date.now() && this.blocked) throw this.blocked;
     const quotaSlot = this.perMinute && this.recentSlots.length === this.perMinute ? this.recentSlots[0] + 61_000 : 0;
@@ -36,14 +37,16 @@ export class ProviderHttp {
     let status: number | null = null;
     let error: string | null = null;
     try {
-      const response = await fetch(url, { headers: { 'X-Api-Key': this.key }, redirect: 'error', signal: AbortSignal.timeout(8000) });
+      const headers: Record<string, string> = this.auth === 'token' ? { Authorization: `Token ${this.key}` } : { 'X-Api-Key': this.key };
+      if (revalidate) headers['Cache-Control'] = 'no-cache';
+      const response = await fetch(url, { headers, redirect: 'error', signal: AbortSignal.timeout(8000) });
       status = response.status;
-      const remaining = response.headers.get('x-quota-remaining') ?? response.headers.get('x-daily-quota-remaining');
+      const remaining = response.headers.get('x-quota-remaining') ?? response.headers.get('ratelimit')?.match(/(?:^|;)\s*r=(\d+)(?:;|,|$)/i)?.[1];
       if (remaining !== null && Number.isFinite(Number(remaining))) this.quotaRemaining = Number(remaining);
       const body = await response.json().catch(() => null) as { data?: T; meta?: Record<string, unknown>; error?: { code?: string } } | null;
-      if (!response.ok || !body || typeof body !== 'object' || body.error || !('data' in body)) {
-        const raw = body?.error?.code;
-        const code = typeof raw === 'string' && /^[A-Z0-9_]{1,64}$/.test(raw) ? raw : 'REQUEST_FAILED';
+      if (!response.ok || !body || typeof body !== 'object' || body.error || (this.auth === 'api-key' && !('data' in body))) {
+        const raw = body?.error?.code ?? (body as { code?: unknown } | null)?.code;
+        const code = typeof raw === 'string' && /^[a-z0-9_]{1,64}$/i.test(raw) ? raw : 'REQUEST_FAILED';
         const failure = new SourceHttpError(response.ok ? 503 : status, code, this.source);
         if (status === 429) {
           const retry = response.headers.get('retry-after');
@@ -54,7 +57,8 @@ export class ProviderHttp {
         }
         throw failure;
       }
-      return { data: body.data as T, meta: body.meta, stale: response.headers.get('x-cache')?.toUpperCase() === 'STALE' };
+      return { data: (this.auth === 'token' ? body : body.data) as T, meta: body.meta,
+        stale: (response.headers.get('x-cache-status') ?? response.headers.get('x-cache'))?.toUpperCase() === 'STALE' };
     } catch (cause) {
       const failure = cause instanceof SourceHttpError ? cause : new SourceHttpError(status ?? 503, 'TRANSPORT_OR_INVALID_JSON', this.source);
       if (failure.status >= 500) {

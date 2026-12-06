@@ -1,13 +1,11 @@
 import { config } from '../config.js';
-import { query, queryOne } from '../db/pool.js';
+import { query } from '../db/pool.js';
 import { log } from '../util/log.js';
-import { foldVi } from '../util/text.js';
-import { coveredCompetition, coveredCompetitions } from './coveredCompetitions.js';
+import { coveredCompetitions } from './coveredCompetitions.js';
 import { emptyPlayerStats, eventKind, httpsImage, keyOf, modernStats, modernTeam, numeric, string } from './modernMapping.js';
 import { ProviderHttp, SourceHttpError } from './providerHttp.js';
-import { SoccerDataClient, teamKey } from './soccerData.js';
 import { PITCHAPI_DETAIL_VERSION, ProviderError, statusGroupOf } from './types.js';
-import type { FootballProvider, NCompetition, NEvent, NFixture, NFixtureAbsence, NFixtureDetail, NLineup, NPlayerHeatmap, NPlayerMatchStat, NShot, NotificationType } from './types.js';
+import type { NCompetition, NEvent, NFixture, NFixtureDetail, NLineup, NMeeting, NPlayerHeatmap, NPlayerMatchStat, NShot } from './types.js';
 
 type Json = Record<string, any>;
 type Stat = { key: string; value?: unknown; total?: unknown };
@@ -16,7 +14,6 @@ type Match = { id: string; time_utc?: string | null; status?: string | null; hom
   score_home?: number | null; score_away?: number | null; round_name?: string | null; stadium?: string | null; referee?: string | null;
   has_playoff?: boolean };
 type League = { id: string; image_url?: string; season: string };
-type Link = { source_fixture_id: string; source_home_id: string; source_away_id: string };
 
 const statsFrom = (rows: Json[]) => modernStats(rows.map((item) => ({ key: String(item.key ?? item.title ?? ''), home: item.home, away: item.away })));
 const pitchStatus: Record<string, string> = {
@@ -217,30 +214,39 @@ function storedFixture(row: StoredFixture): NFixture {
   };
 }
 
-export class PitchApiProvider implements FootballProvider {
-  readonly name = 'pitchapi' as const;
-  readonly ratingSourceLabel = 'PitchAPI';
-  readonly coordinatesLabel = 'PitchAPI';
-  readonly supportsPredictions = false;
+export class PitchApiProvider {
   private readonly http = new ProviderHttp('pitchapi', 'https://api.pitchapi.dev/v1', config.pitchApi.key, 1050);
-  private readonly backup = new SoccerDataClient();
   private readonly leagueDetails = new Map<string, { league: League; expires: number }>();
   private readonly schedules = new Map<string, { fixtures: NFixture[]; expires: number }>();
   private readonly competitions = new Map<string, NCompetition>();
   private refreshing?: Promise<void>;
 
+  get configured() { return !!config.pitchApi.key; }
   get quotaRemaining() { return this.http.quotaRemaining; }
-  supportedNotificationTypes(): NotificationType[] { return ['pre_match', 'kickoff', 'goal', 'red_card', 'full_time']; }
-  async getSquad() { return null; }
-  async getPrediction() { return null; }
-
   async getPlayerProfile(id: string) {
     const row = await this.http.optional<{ id: string; shirt_number?: string; position_id?: number; country_code?: string; image_url?: string }>(
       `/players/${encodeURIComponent(id)}`, [404],
-    );
+    ).catch((error: unknown) => {
+      if (error instanceof SourceHttpError && error.status === 403 && error.code === 'PLAN_UPGRADE_REQUIRED') return null;
+      throw error;
+    });
     if (!row || row.id !== id) return null;
     return { number: numeric(row.shirt_number), position: playerPositions[row.position_id ?? -1] ?? null,
       nationality: string(row.country_code), photoUrl: httpsImage(row.image_url) };
+  }
+
+  async getMeetings(id: string) {
+    type Meeting = { home: Team; away: Team; finished: boolean; time_utc: string | null; score_home: number | null; score_away: number | null };
+    const result = await this.http.optional<{ match_id: string; home_team: Team; away_team: Team; recent_matches: Meeting[] }>(
+      `/matches/${encodeURIComponent(id)}/h2h`);
+    if (result?.match_id !== id || !result.home_team?.id || !result.away_team?.id || !Array.isArray(result.recent_matches)) return null;
+    return result.recent_matches.flatMap((row): NMeeting[] => {
+      const normal = row.home?.id === result.home_team.id && row.away?.id === result.away_team.id;
+      const reverse = row.home?.id === result.away_team.id && row.away?.id === result.home_team.id;
+      if ((!normal && !reverse) || !row.finished || !row.time_utc || !Number.isFinite(Date.parse(row.time_utc)) ||
+        row.score_home == null || row.score_away == null || !Number.isInteger(row.score_home) || !Number.isInteger(row.score_away)) return [];
+      return [{ sourceId: null, kickoffAt: row.time_utc, homeIsCurrentHome: normal, homeGoals: row.score_home, awayGoals: row.score_away }];
+    });
   }
 
   private async refresh() {
@@ -303,28 +309,29 @@ export class PitchApiProvider implements FootballProvider {
     return [...this.competitions.values()];
   }
 
-  async listTeams(competitionId: string, seasonYear: number) {
-    const list = await this.listFixtures(competitionId, seasonYear);
-    return [...new Map(list.flatMap((f) => [f.home, f.away]).map((t) => [t.providerId, t])).values()];
-  }
-
   async listFixtures(competitionId: string, seasonYear: number) {
     return this.schedules.get(`${competitionId}:${seasonYear}`)?.fixtures ?? [];
   }
 
-  async getStandings(competitionId: string, seasonYear: number) {
-    const soccerId = coveredCompetition(competitionId)?.soccerDataId;
-    if (!this.backup.configured || !soccerId) return null;
-    try {
-      return await this.backup.standings(soccerId, seasonYear, await this.listTeams(competitionId, seasonYear));
-    } catch (error) {
-      if (!(error instanceof SourceHttpError)) throw error;
-      log.warn('soccer-data', 'Chưa thể tải bảng xếp hạng', error.message);
-      return null;
+  async matchingFixture(competitionId: string, seasonYear: number, sameMatch: (candidate: NFixture) => boolean) {
+    const key = `${competitionId}:${seasonYear}`;
+    let schedule = this.schedules.get(key);
+    if (!schedule || schedule.expires <= Date.now()) {
+      const response = await this.http.get<{ matches: Match[] }>(`/leagues/${encodeURIComponent(competitionId)}/matches`,
+        { season: `${seasonYear}/${seasonYear + 1}`, status: 'all' });
+      if (response.stale || !Array.isArray(response.data?.matches)) return null;
+      const fixtures = response.data.matches.flatMap((row) => {
+        const f = normalizeFixture(row, competitionId, seasonYear);
+        return f ? [f] : [];
+      });
+      schedule = { fixtures, expires: Date.now() + 20 * 60_000 };
+      this.schedules.set(key, schedule);
     }
+    const matches = schedule.fixtures.filter(sameMatch);
+    return matches.length === 1 ? matches[0] : null;
   }
 
-  private async pitchDetail(original: NFixture): Promise<NFixtureDetail> {
+  async pitchDetail(original: NFixture, visualOnly = false): Promise<NFixtureDetail> {
     const path = `/matches/${encodeURIComponent(original.providerId)}`;
     // Trước giờ đá dùng hồ sơ trận và đội hình. Từ giờ khai cuộc, snapshot live phát hiện trạng thái mới.
     const useLive = statusGroupOf(original.statusCode) === 'live' ||
@@ -332,7 +339,7 @@ export class PitchApiProvider implements FootballProvider {
     let fixture = original;
     let live: Json | null = null;
     let isPlayoff: boolean | undefined;
-    if (useLive) {
+    if (!visualOnly && useLive) {
       const result = await this.http.get<Json>(`${path}/live`);
       if (result.stale || result.data.stale) throw new SourceHttpError(503, 'STALE_LIVE_SNAPSHOT', 'pitchapi');
       live = result.data;
@@ -341,7 +348,7 @@ export class PitchApiProvider implements FootballProvider {
       fixture = { ...original, statusCode: code, elapsed: numeric(live.clock?.minute),
         elapsedExtra: numeric(live.clock?.added), homeGoals: numeric(live.score_home), awayGoals: numeric(live.score_away) };
     }
-    if (!live || live.status === 'finished' || statusGroupOf(fixture.statusCode) === 'finished') {
+    if (!visualOnly && (!live || live.status === 'finished' || statusGroupOf(fixture.statusCode) === 'finished')) {
       const result = await this.http.get<Match>(path);
       const normalized = normalizeFixture(result.data, original.competitionProviderId, original.seasonYear);
       if (!normalized || normalized.providerId !== original.providerId || result.stale ||
@@ -367,17 +374,17 @@ export class PitchApiProvider implements FootballProvider {
     const official = lineupFrom(savedLineups, fixture) ?? [];
     const liveLineups = lineupFrom(live?.lineups ?? null, fixture) ?? [];
     const lineups = [...official, ...liveLineups.filter((side) => !official.some((item) => item.teamProviderId === side.teamProviderId))];
-    const rawEvents = !played ? null : complete
+    const rawEvents = visualOnly || !played ? null : complete
       ? (await extra<{ events: Json[] }>('events'))?.events ?? null : live?.events ?? null;
     const events = Array.isArray(rawEvents) ? eventsFrom(rawEvents, !complete, fixture) : null;
     if (complete && isPlayoff === false && Array.isArray(rawEvents) && rawEvents.length) {
       const atHalf = rawEvents.filter((e: Json) => Number(e.minute) <= 45 && e.score_home != null && e.score_away != null).at(-1);
       if (atHalf) fixture = { ...fixture, htHome: numeric(atHalf.score_home), htAway: numeric(atHalf.score_away) };
     }
-    const box = complete ? await extra<Json>('stats') : null;
+    const box = !visualOnly && complete ? await extra<Json>('stats') : null;
     const total = Array.isArray(box?.periods) ? box.periods.find((p: Json) => ['all', 'fulltime', 'fullmatch'].includes(keyOf(String(p.period)))) : null;
     const stats = statsFrom(complete ? (total?.groups ?? []).flatMap((g: Json) => g.items ?? []) : live?.stats ?? []);
-    const playerRows: Json[] | null = complete ? await extra<Json[]>('players') : played
+    const playerRows: Json[] | null = visualOnly ? null : complete ? await extra<Json[]>('players') : played
       ? (['home', 'away'] as const).flatMap((side) =>
         [...(live?.lineups?.[side]?.starters ?? []), ...(live?.lineups?.[side]?.subs ?? [])]
           .map((p: Json) => ({ ...p, team_id: fixture[side].providerId }))) : null;
@@ -395,70 +402,11 @@ export class PitchApiProvider implements FootballProvider {
       shots, heatmaps, source: 'pitchapi', formatVersion: complete && Array.isArray(playerRows) ? PITCHAPI_DETAIL_VERSION : undefined };
   }
 
-  private async fallback(row: StoredFixture, original: NFixture): Promise<NFixtureDetail | null> {
-    if (!this.backup.configured) return null;
-    // Giữ hạn mức Soccer Data cho lịch sắp diễn ra và các trận vừa kết thúc.
-    const offset = Date.parse(original.kickoffAt) - Date.now();
-    if (offset > 3600_000 || (offset < -6 * 3600_000 && statusGroupOf(original.statusCode) !== 'live')) return null;
-    const link = await this.backupLink(row, original);
-    if (!link) return null;
-    const data = await this.backup.detail(link.source_fixture_id, original, link.source_home_id, link.source_away_id);
-    if (!data) return null;
-    const candidate = data.fixture;
-    if ((original.elapsed !== null && candidate.elapsed !== null && candidate.elapsed < original.elapsed) ||
-        (statusGroupOf(original.statusCode) === 'finished' && statusGroupOf(candidate.statusCode) !== 'finished') ||
-        (statusGroupOf(original.statusCode) === 'live' && statusGroupOf(candidate.statusCode) === 'scheduled')) return null;
-    if (candidate.elapsed === null && statusGroupOf(candidate.statusCode) === 'live' &&
-        (candidate.homeGoals !== original.homeGoals || candidate.awayGoals !== original.awayGoals)) return null;
-    log.info('providers', `Soccer Data đang bổ sung tỉ số cho trận ${original.providerId}`);
-    return { ...data, fixture: { ...candidate, elapsed: candidate.elapsed ?? original.elapsed }, events: null, lineups: null, source: 'soccer-data' };
+  async readFixtures(ids: string[]) {
+    return (await this.storedFixtures(ids)).map(storedFixture);
   }
 
-  async getFixtureAbsences(id: string): Promise<NFixtureAbsence[] | null> {
-    if (!this.backup.configured) return null;
-    const [row] = await this.storedFixtures([id]);
-    if (!row || !['scheduled', 'live'].includes(statusGroupOf(row.status_code)) ||
-        Math.abs(row.kickoff_at.getTime() - Date.now()) > 2 * 86_400_000) return null;
-    const fixture = storedFixture(row);
-    const soccerId = coveredCompetition(fixture.competitionProviderId)?.soccerDataId;
-    if (!soccerId) return null;
-    const link = await this.backupLink(row, fixture);
-    if (!link) return null;
-    const teams = [{ id: row.home_id, backupId: link.source_home_id }, { id: row.away_id, backupId: link.source_away_id }];
-    const profiles = await query<{ team: string; provider_id: string; search_name: string }>(`SELECT t.provider_id AS team, p.provider_id, p.search_name
-      FROM players p JOIN teams t ON t.id = p.team_id WHERE t.provider = 'pitchapi' AND t.provider_id = ANY($1::text[])`, [teams.map((t) => t.id)]);
-    const results = await Promise.allSettled(teams.map(async ({ id: teamProviderId, backupId }) => {
-      const absences = await this.backup.currentAbsences(backupId, fixture.kickoffAt, soccerId);
-      return absences?.map((item) => {
-        const matches = profiles.filter((p) => p.team === teamProviderId && p.search_name === foldVi(item.name));
-        return { ...item, teamProviderId, playerProviderId: matches.length === 1 ? matches[0].provider_id : null };
-      }) ?? null;
-    }));
-    const sides = results.flatMap((result) => result.status === 'fulfilled' && result.value !== null ? [result.value] : []);
-    return sides.length ? sides.flat() : null;
-  }
-
-  private async backupLink(row: StoredFixture, original: NFixture) {
-    const soccerId = coveredCompetition(original.competitionProviderId)?.soccerDataId;
-    if (!soccerId) return null;
-    let link = await queryOne<Link>(`SELECT source_fixture_id, source_home_id, source_away_id FROM fixture_provider_links
-      WHERE fixture_id = $1 AND source = 'soccer-data'`, [row.id]);
-    if (!link) {
-      const matches = (await this.backup.candidates(soccerId, original.kickoffAt, original.seasonYear)).filter((candidate) =>
-        Date.parse(candidate.utc_date) === Date.parse(original.kickoffAt) &&
-        teamKey(candidate.home_team.name) === teamKey(original.home.name) &&
-        teamKey(candidate.away_team.name) === teamKey(original.away.name));
-      if (matches.length !== 1) return null;
-      const [match] = matches;
-      await query(`INSERT INTO fixture_provider_links (fixture_id, source, source_fixture_id, source_home_id, source_away_id)
-        VALUES ($1,'soccer-data',$2,$3,$4) ON CONFLICT DO NOTHING`, [row.id, match.id, match.home_team.id, match.away_team.id]);
-      link = await queryOne<Link>(`SELECT source_fixture_id, source_home_id, source_away_id FROM fixture_provider_links
-        WHERE fixture_id = $1 AND source = 'soccer-data'`, [row.id]);
-    }
-    return link;
-  }
-
-  private storedFixtures(ids: string[]) {
+  storedFixtures(ids: string[]) {
     return query<StoredFixture>(`SELECT f.*, c.provider_id AS league_id, s.year,
         h.provider_id AS home_id, a.provider_id AS away_id, h.name AS home_name, a.name AS away_name,
         h.logo_url AS home_logo, a.logo_url AS away_logo
@@ -467,37 +415,4 @@ export class PitchApiProvider implements FootballProvider {
       WHERE f.provider = 'pitchapi' AND f.provider_id = ANY($1::text[])`, [ids]);
   }
 
-  async getFixtureDetails(ids: string[]): Promise<NFixtureDetail[]> {
-    const rows = await this.storedFixtures(ids);
-    const out: NFixtureDetail[] = [];
-    let failure: unknown;
-    for (const row of rows) {
-      const original = storedFixture(row);
-      try {
-        const detail = await this.pitchDetail(original);
-        const nextGroup = statusGroupOf(detail.fixture.statusCode);
-        if ((statusGroupOf(original.statusCode) === 'finished' && nextGroup !== 'finished') ||
-            (statusGroupOf(original.statusCode) === 'live' && nextGroup === 'scheduled') ||
-            (original.elapsed !== null && detail.fixture.elapsed !== null && nextGroup === 'live' && detail.fixture.elapsed < original.elapsed)) {
-          throw new SourceHttpError(503, 'OLDER_MATCH_STATE', 'pitchapi');
-        }
-        out.push(detail);
-      } catch (error) {
-        if (!(error instanceof SourceHttpError)) throw error;
-        failure = error;
-        if (error.status === 429 || error.status >= 500) {
-          try {
-            const next = await this.fallback(row, original);
-            if (next) out.push(next);
-          } catch (backupError) {
-            if (!(backupError instanceof SourceHttpError)) throw backupError;
-            log.warn('soccer-data', 'Nguồn dự phòng chưa cập nhật được', backupError.message);
-          }
-        }
-        if (error.status === 401 || error.status === 403) break;
-      }
-    }
-    if (!out.length && failure) throw failure;
-    return out;
-  }
 }

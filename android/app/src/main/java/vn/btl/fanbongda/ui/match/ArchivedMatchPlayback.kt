@@ -31,7 +31,7 @@ import vn.btl.fanbongda.data.MatchEvent
 import vn.btl.fanbongda.data.Score
 
 internal fun FixtureDetail.canPlayArchive(): Boolean =
-    provider == "api-football" && fixture.status.code == "FT" && events.available &&
+    provider != "replay" && fixture.status.code == "FT" && events.available &&
         events.items.isNotEmpty() && events.items.all { it.minute in 0..90 && (it.extraMinute ?: 0) in 0..30 }
 
 private const val MINUTE_MS = 60_000L

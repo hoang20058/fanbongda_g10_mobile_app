@@ -1,4 +1,7 @@
+import { cache } from '../cache.js';
 import { query, queryOne } from '../db/pool.js';
+import { BsdProvider } from '../providers/bsdProvider.js';
+import { getProvider } from '../providers/index.js';
 import { HttpError } from '../util/log.js';
 import { currentProvider, summaries } from './fixtures.js';
 import { playerPhotoUrl } from './playerIdentity.js';
@@ -91,13 +94,31 @@ async function previousLineupRatings(fixtureId: number): Promise<PreviousRating[
   );
 }
 
-export async function playerProfile(id: number) {
+async function playerRecord(id: number) {
   const p = await queryOne<any>(
     `SELECT p.*, t.name AS team_name, t.short_name AS team_short, t.logo_url AS team_logo
      FROM players p LEFT JOIN teams t ON t.id = p.team_id WHERE p.id = $1 AND p.provider = $2`,
     [id, currentProvider()],
   );
   if (!p) throw new HttpError(404, 'not_found', 'Không tìm thấy cầu thủ');
+  return p;
+}
+
+function playerInfo(p: Awaited<ReturnType<typeof playerRecord>>) {
+  return {
+    id: p.id as number,
+    name: p.name as string,
+    position: p.position as string | null,
+    number: p.number as number | null,
+    nationality: p.nationality as string | null,
+    age: p.age as number | null,
+    photoUrl: p.photo_url ?? playerPhotoUrl(p.provider, p.provider_id),
+    team: p.team_id ? { id: p.team_id, name: p.team_name, shortName: p.team_short, logoUrl: p.team_logo } : null,
+  };
+}
+
+export async function playerProfile(id: number) {
+  const p = await playerRecord(id);
 
   // Thống kê mùa: tổng hợp từ các trận thuộc giải được hỗ trợ đã đồng bộ, theo mùa hiện tại của từng giải
   const season = await query<any>(
@@ -107,9 +128,9 @@ export async function playerProfile(id: number) {
        COALESCE(SUM(pms.minutes), 0)::int AS minutes,
        SUM(pms.goals)::int AS goals, SUM(pms.assists)::int AS assists,
        SUM(pms.yellow_cards)::int AS yellow, SUM(pms.red_cards)::int AS red,
-       ROUND(AVG(pms.rating), 2)::float AS avg_rating,
-       count(pms.rating)::int AS rated_matches,
-       max(pms.rating_source) AS rating_source
+       CASE WHEN COUNT(DISTINCT pms.rating_source) = 1 THEN ROUND(AVG(pms.rating), 2)::float END AS avg_rating,
+       CASE WHEN COUNT(DISTINCT pms.rating_source) = 1 THEN count(pms.rating)::int ELSE 0 END AS rated_matches,
+       CASE WHEN COUNT(DISTINCT pms.rating_source) = 1 THEN max(pms.rating_source) END AS rating_source
      FROM player_match_stats pms
      JOIN fixtures f ON f.id = pms.fixture_id
      JOIN competitions c ON c.id = f.competition_id AND c.supported
@@ -130,16 +151,7 @@ export async function playerProfile(id: number) {
   const matches = matchRows.map((r) => ({ fixture: fx.find((x) => x.id === r.fid)!, stats: statRow(r) })).filter((m) => m.fixture);
 
   return {
-    player: {
-      id: p.id,
-      name: p.name,
-      position: p.position,
-      number: p.number,
-      nationality: p.nationality,
-      age: p.age,
-      photoUrl: p.photo_url ?? playerPhotoUrl(p.provider, p.provider_id),
-      team: p.team_id ? { id: p.team_id, name: p.team_name, shortName: p.team_short, logoUrl: p.team_logo } : null,
-    },
+    player: playerInfo(p),
     season: season.map((s) => ({
       competitionId: s.competition_id,
       competitionName: s.competition_name,
@@ -158,4 +170,78 @@ export async function playerProfile(id: number) {
     seasonScope: 'Tổng hợp từ các trận đã kết thúc thuộc giải được hỗ trợ mà hệ thống đã đồng bộ',
     matches,
   };
+}
+
+type Dossier = Awaited<ReturnType<BsdProvider['getPlayerDossier']>>;
+const pendingDossiers = new Map<string, Promise<Dossier>>();
+
+export async function playerDossier(id: number) {
+  const p = await playerRecord(id);
+  const provider = getProvider();
+  let details: Dossier | null = null;
+  if (p.provider === 'pitchapi' && provider instanceof BsdProvider) {
+    const key = `player:dossier:${p.provider_id}`;
+    details = await cache.getJson<Dossier>(key);
+    if (!details) {
+      let pending = pendingDossiers.get(key);
+      if (!pending) {
+        pending = provider.getPlayerDossier(p.provider_id).then(async (data) => {
+          await cache.setJson(key, data, data.complete ? 900 : 120);
+          return data;
+        }).finally(() => pendingDossiers.delete(key));
+        pendingDossiers.set(key, pending);
+      }
+      details = await pending;
+    }
+  }
+  const player = playerInfo(p);
+  const sourceProfile = details?.bio ?? details?.pitch;
+  return { player: { ...player, photoUrl: player.photoUrl ?? sourceProfile?.photoUrl,
+    position: sourceProfile?.position ?? player.position, nationality: sourceProfile?.nationality ?? player.nationality,
+    number: sourceProfile?.number ?? player.number },
+    source: details?.source ?? null, bio: details?.bio ?? null, career: details?.career ?? [],
+    transfers: details?.transfers ?? [], values: details?.values ?? [], currentValueEur: details?.currentValueEur ?? null,
+    nationalRecord: details?.nationalRecord ?? null };
+}
+
+export async function playerMatchHistory(id: number, offset: number, source?: 'bsd' | 'local') {
+  const p = await playerRecord(id);
+  const provider = getProvider();
+  const key = `player:matches:${p.provider}:${p.provider_id}:${source ?? 'auto'}:${offset}`;
+  const saved = await cache.getJson(key);
+  if (saved) return saved;
+  if (source !== 'local' && p.provider === 'pitchapi' && provider instanceof BsdProvider) {
+    const log = await provider.getPlayerMatchLog(p.provider_id, offset);
+    if (log && (log.rows.length || log.nextOffset !== null || offset > 0)) {
+      const links = log.rows.length ? await query<{ source_fixture_id: string; fixture_id: number }>(
+        `SELECT source_fixture_id, fixture_id FROM fixture_provider_links WHERE source='bsd' AND source_fixture_id=ANY($1::text[])`,
+        [log.rows.map((m) => m.eventId)]) : [];
+      const fixtures = links.length ? await summaries('f.id=ANY($1::bigint[])', [links.map((l) => l.fixture_id)], 'f.kickoff_at DESC', links.length) : [];
+      const items = await Promise.all(log.rows.map(async (m) => {
+        const local = fixtures.find((f) => f.id === links.find((l) => l.source_fixture_id === m.eventId)?.fixture_id);
+        const match = local ? { kickoffAt: local.kickoffAt, home: local.home, away: local.away,
+          homeGoals: local.score.home, awayGoals: local.score.away } : await provider.getPlayerMatchEvent(m.eventId);
+        return { ...m, id: `bsd:${m.eventId}`, kickoffAt: match?.kickoffAt ?? null, home: match?.home ?? null,
+          away: match?.away ?? null, homeGoals: match?.homeGoals ?? null, awayGoals: match?.awayGoals ?? null,
+          fixtureId: local?.id ?? null, competition: local?.competition.name ?? null };
+      }));
+      const response = { items, nextOffset: log.nextOffset, source: 'bsd' };
+      if (items.every((m) => m.kickoffAt)) await cache.setJson(key, response, 300);
+      return response;
+    }
+  }
+  if (source === 'bsd') {
+    throw new HttpError(503, 'source_unavailable', 'Chưa tải được trang lịch sử từ BSD. Vui lòng thử lại.');
+  }
+  const rows = await query<any>(`SELECT ps.*, f.id AS fid FROM player_match_stats ps JOIN fixtures f ON f.id=ps.fixture_id
+    WHERE ps.player_id=$1 AND ps.minutes>0 AND f.status_group='finished' ORDER BY f.kickoff_at DESC, f.id DESC LIMIT 9 OFFSET $2`, [id, offset]);
+  const fixtures = rows.length ? await summaries('f.id=ANY($1::bigint[])', [rows.map((r) => r.fid)], 'f.kickoff_at DESC', 9) : [];
+  const items = rows.slice(0, 8).flatMap((r) => {
+    const f = fixtures.find((m) => m.id === r.fid);
+    if (!f) return [];
+    return [{ id: `local:${f.id}`, kickoffAt: f.kickoffAt, home: f.home, away: f.away, homeGoals: f.score.home,
+      awayGoals: f.score.away, fixtureId: f.id, competition: f.competition.name, minutes: r.minutes, rating: r.rating,
+      goals: r.goals, assists: r.assists, yellow: r.yellow_cards, red: r.red_cards }];
+  });
+  return { items, nextOffset: rows.length > 8 ? offset + 8 : null, source: 'local' };
 }
