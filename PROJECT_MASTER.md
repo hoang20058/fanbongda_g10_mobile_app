@@ -10,9 +10,9 @@ Căn cứ yêu cầu là `Dac_ta_BTL_ung_dung_fan_the_thao.docx`, đặc tả BT
 
 **Luồng dữ liệu.** Bzzoiro Sports Data (BSD) là nguồn chính. PitchAPI bổ sung tọa độ và dự phòng. App mở Premier League, La Liga, Bundesliga và C1 ở mùa hiện tại. Khi chọn mùa trước, lịch, bảng xếp hạng, đội bóng và cầu thủ nổi bật đổi theo mùa.
 
-**Bản v4.** Có đồng bộ bù khi backend khởi động lại, tab BXH đúng mùa của trận, đối đầu từ BSD và hồ sơ chi tiết cầu thủ.
+**Bản v-final.** Mã ứng dụng dựa trên v5, gồm đồng bộ bù, tab BXH theo mùa của trận, đối đầu BSD và hồ sơ chi tiết cầu thủ. Migration 011 thêm liên kết từ bản ghi lịch trùng về trận chính. Khi backend BSD khởi động, [fixtureDuplicates.ts](backend/src/providers/fixtureDuplicates.ts) đối chiếu cùng giải, mùa và đúng thứ tự chủ–khách, lưu ID PitchAPI để dự phòng. Lịch, lịch sử, các thống kê tổng hợp và worker live bỏ qua bản ghi đã quy về trận chính. Bản ghi cũ vẫn giữ dữ liệu và ID để tra cứu.
 
-**Bản v5.** Migration 011 thêm liên kết từ bản ghi lịch trùng về trận chính. Khi backend BSD khởi động, `providers/fixtureDuplicates.ts` đối chiếu cùng giải, mùa và đúng thứ tự chủ–khách, lưu ID PitchAPI để dự phòng. Lịch, lịch sử, các thống kê tổng hợp và worker live bỏ qua bản ghi đã quy về trận chính. Bản ghi cũ vẫn giữ dữ liệu và ID để tra cứu.
+API hỏi đáp đã được kiểm tra với Gemini và có phản hồi `source: "ai"` trên backend cục bộ. Android hiển thị nhãn nguồn của từng câu trả lời. Tóm tắt lịch sử đã lưu và hỏi đáp là hai luồng riêng. [Thiết lập LLM và cách kiểm tra](README.md#52-diễn-giải-bằng-ai-llm)
 
 **Kế hoạch tiếp theo.** Nghiệm thu trên điện thoại với một trận thật, kiểm tra WebSocket, FCM nền và độ phủ hồ sơ cầu thủ theo tài khoản nguồn.
 
@@ -201,6 +201,7 @@ Các danh sách cầu thủ dùng [PlayerListItem.kt](android/app/src/main/java/
 | --- | --- |
 | [api.test.ts](backend/test/api.test.ts) | 6 ca cho REST, xác thực, yêu thích, thông báo, lịch/tìm kiếm và bản tin WebSocket. |
 | [bsd.test.ts](backend/test/bsd.test.ts) | Kiểm tra giữ ID trận khi ghép BSD, lưu bảng xếp hạng, cầu thủ dẫn đầu và dự phòng PitchAPI khi BSD trả `429`. |
+| [fixture_duplicates.test.ts](backend/test/fixture_duplicates.test.ts) | Kiểm tra hợp nhất lịch trùng từ hai nguồn, giữ ID PitchAPI, giữ trận lượt về và chạy lại đối chiếu an toàn. |
 | [catch_up.test.ts](backend/test/catch_up.test.ts) | Kiểm tra khôi phục kết quả, đổi lịch theo ID và giữ mốc cũ khi một giải gặp lỗi. |
 | [player_history.test.ts](backend/test/player_history.test.ts) | Kiểm tra đối đầu đổi sân, ghép trận, hồ sơ và phân trang lịch sử thi đấu. |
 | [replay.test.ts](backend/test/replay.test.ts) | 7 ca cho phát lại cả trận, VAR, đính chính, thông báo, phân tích và bảng xếp hạng. |
@@ -208,7 +209,7 @@ Các danh sách cầu thủ dùng [PlayerListItem.kt](android/app/src/main/java/
 | [p1.test.ts](backend/test/p1.test.ts) | 17 ca cho dự đoán, điểm, bình chọn, chat, hỏi đáp, điểm và theo dõi cầu thủ. |
 | [notion_p2.test.ts](backend/test/notion_p2.test.ts) | 8 ca cho tin, đánh giá và tính nhất quán của tọa độ mẫu. |
 
-Bản v4 đã kiểm tra API BXH C1 và BXH tạm tính La Liga với dữ liệu thật trên backend cục bộ. Đối đầu và hồ sơ mở rộng có kiểm thử tích hợp với phản hồi theo đặc tả nguồn. Cần xác minh độ phủ các mục hồ sơ qua tài khoản nguồn và kiểm tra giao diện trên điện thoại.
+Bản v5 đạt 59/59 ca kiểm thử backend. Đã xác minh với dữ liệu thật rằng lịch chỉ hiển thị một trận Chelsea – Liverpool FC ngày 05/12/2026 và bản ghi chính có cả ID BSD lẫn PitchAPI. Bảng xếp hạng C1 và BXH tạm tính La Liga đã được kiểm tra ở bản v4. Đối đầu và hồ sơ mở rộng có kiểm thử tích hợp với phản hồi theo đặc tả nguồn. Độ phủ hồ sơ vẫn tùy giải, mùa và gói API.
 
 Khi chạy `npm.cmd test`, cấu hình `TEST_DATABASE_URL` trỏ tới PostgreSQL test riêng, mặc định `fanthethao_test`. Helper kiểm thử **xóa schema `public` của cơ sở dữ liệu đích** để tạo lại migration. [setup-env.ts](backend/test/setup-env.ts), [helpers.ts](backend/test/helpers.ts), [package.json](backend/package.json).
 

@@ -2,6 +2,8 @@
 
 [Tình trạng triển khai và tài liệu bàn giao](PROJECT_MASTER.md)
 
+Bản bàn giao cuối dùng tag `v-final`, dựa trên mã ứng dụng v5 và hướng dẫn cấu hình Gemini đã kiểm tra qua API hỏi đáp.
+
 Ứng dụng cho người hâm mộ bóng đá: lịch thi đấu, kết quả, diễn biến trực tiếp, thống kê, đội bóng, giải đấu, theo dõi yêu thích, thông báo và diễn giải thống kê bằng tiếng Việt. Mã nguồn bám theo **Đặc tả BTL v1.0 (21/11/2026)** và trang Notion "Mobile app". Bản này hoàn thành phạm vi **P0, P1**,
 các ý tưởng còn lại của Notion (**tin tức tổng hợp**, **thông báo tin tức**, **đánh giá trận của người hâm mộ**) và phần
 **P2 trực quan hóa** (sơ đồ cú sút, heatmap, theo dõi trên sân theo sự kiện). Tọa độ thật hiện khi PitchAPI có dữ liệu cho trận.
@@ -78,7 +80,7 @@ Lịch, bảng xếp hạng, đội bóng và cầu thủ nổi bật dùng mùa
 Mã hai nguồn cho từng giải nằm trong `backend/src/providers/coveredCompetitions.ts`.
 [Tài liệu BSD](https://sports.bzzoiro.com/docs/football/) · [Tài liệu PitchAPI](https://pitchapi.dev/docs)
 
-**Bản v4.** BSD là nguồn mặc định, PitchAPI bổ sung tọa độ và dự phòng dữ liệu cho trận đã ghép. Replay dành cho kiểm thử.
+BSD là nguồn mặc định, PitchAPI bổ sung tọa độ và dự phòng dữ liệu cho trận đã ghép. Hai ID nguồn có thể cùng liên kết với một trận chính. Replay dành cho kiểm thử.
 
 BSD cung cấp lịch, bảng xếp hạng, tỉ số, diễn biến, thống kê, đội hình chính thức và thông tin vắng mặt. Tab **Cầu thủ nổi bật**
 lấy tối đa 5 cầu thủ ghi bàn và 5 cầu thủ kiến tạo từ bảng theo mùa. Hạng mục điểm trung bình dùng các trận đã có điểm cùng nguồn.
@@ -233,9 +235,11 @@ LLM_API_KEY=<khóa>
 LLM_BASE_URL=https://api.openai.com/v1           # hoặc endpoint tương thích OpenAI của nhà cung cấp khác
 LLM_MODEL=gpt-4o-mini
 ```
-(Ví dụ endpoint tương thích: Groq `https://api.groq.com/openai/v1`, Ollama chạy máy `http://localhost:11434/v1`.
-Hãy kiểm tra tài liệu của nhà cung cấp.) AI chỉ được dùng dữ liệu của trận. Câu trả lời có con số **không có
-trong dữ liệu** sẽ bị loại. Khi AI lỗi hoặc quá hạn chờ, app hiển thị bản tóm tắt theo mẫu câu kèm lý do.
+Với Gemini, đặt khóa Google vào `LLM_API_KEY`, đặt `LLM_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai` và chọn mã model tài khoản có quyền gọi trong `LLM_MODEL`. Backend chọn nhà cung cấp qua URL và model. [Tài liệu Gemini Chat Completions](https://ai.google.dev/gemini-api/docs/openai)
+
+Khởi động lại backend sau khi lưu cấu hình. Kiểm tra `aiConfigured` ở `GET /api/meta` để biết backend đã nạp khóa. Trong tab **Phân tích**, thử gửi câu “Viết một tiêu đề báo thể thao và một câu mở bài về trận này.” Nhãn **Trả lời do AI tạo từ dữ liệu trận** xác nhận nhánh AI đã trả lời. Các câu hỏi quen thuộc vẫn dùng bộ quy tắc.
+
+Với các trận đã kết thúc, nội dung tóm tắt đã lưu được dùng lại. Worker có thể tạo bản AI khi xử lý một mốc phân tích mới. Khi tóm tắt AI lỗi, quá thời gian chờ hoặc đưa số liệu ngoài dữ liệu đầu vào, app hiển thị bản mẫu câu.
 
 ### 5.3 Push khi app đóng — Firebase Cloud Messaging
 1. Firebase Console → tạo project → **Add app › Android**, package `vn.btl.fanbongda`
