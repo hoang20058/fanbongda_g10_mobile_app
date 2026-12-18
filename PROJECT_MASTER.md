@@ -12,6 +12,8 @@ Căn cứ yêu cầu là `Dac_ta_BTL_ung_dung_fan_the_thao.docx`, đặc tả BT
 
 **Bản v4.** Có đồng bộ bù khi backend khởi động lại, tab BXH đúng mùa của trận, đối đầu từ BSD và hồ sơ chi tiết cầu thủ.
 
+**Bản v5.** Migration 011 thêm liên kết từ bản ghi lịch trùng về trận chính. Khi backend BSD khởi động, `providers/fixtureDuplicates.ts` đối chiếu cùng giải, mùa và đúng thứ tự chủ–khách, lưu ID PitchAPI để dự phòng. Lịch, lịch sử, các thống kê tổng hợp và worker live bỏ qua bản ghi đã quy về trận chính. Bản ghi cũ vẫn giữ dữ liệu và ID để tra cứu.
+
 **Kế hoạch tiếp theo.** Nghiệm thu trên điện thoại với một trận thật, kiểm tra WebSocket, FCM nền và độ phủ hồ sơ cầu thủ theo tài khoản nguồn.
 
 | Phạm vi | Mã hiện có | Phần còn cần |

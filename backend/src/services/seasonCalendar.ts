@@ -12,13 +12,13 @@ export async function archivedCalendar(forDemo = false) {
        WHERE c.provider = $1 AND c.supported
      )
      SELECT f.kickoff_at, s.label AS season_label, s.name AS competition_name
-     FROM fixtures f JOIN supported_seasons s ON s.id = f.season_id
+     FROM current_fixtures f JOIN supported_seasons s ON s.id = f.season_id
      WHERE f.provider = $1 AND f.status_code = 'FT'
        AND (($2 AND f.has_detail AND EXISTS (SELECT 1 FROM match_events e WHERE e.fixture_id=f.id)) OR
          (NOT $2 AND s.end_date < CURRENT_DATE
        AND NOT EXISTS (SELECT 1 FROM supported_seasons WHERE end_date IS NULL OR end_date >= CURRENT_DATE)
        AND NOT EXISTS (
-         SELECT 1 FROM fixtures active JOIN supported_seasons sa ON sa.id = active.season_id
+         SELECT 1 FROM current_fixtures active JOIN supported_seasons sa ON sa.id = active.season_id
          WHERE active.provider = $1 AND (
            active.status_group = 'live' OR
            (active.status_group = 'scheduled' AND active.kickoff_at >= now())

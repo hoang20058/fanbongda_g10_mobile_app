@@ -30,7 +30,7 @@ export async function standoutPlayers(scope: { teamId: number } | { seasonId: nu
     `WITH appearances AS (
        SELECT ps.*, f.provider, f.kickoff_at, t.name AS team_name
        FROM player_match_stats ps
-       JOIN fixtures f ON f.id = ps.fixture_id AND f.status_group = 'finished'
+       JOIN current_fixtures f ON f.id = ps.fixture_id AND f.status_group = 'finished'
        JOIN seasons s ON s.id = f.season_id
        JOIN competitions c ON c.id = f.competition_id AND c.supported
        JOIN teams t ON t.id = ps.team_id

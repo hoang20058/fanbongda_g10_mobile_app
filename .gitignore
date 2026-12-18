@@ -31,4 +31,5 @@ android/app/google-services.json
 **/*.aab
 **/*.log
 /reports/
+/.handoff-tools/
 .DS_Store

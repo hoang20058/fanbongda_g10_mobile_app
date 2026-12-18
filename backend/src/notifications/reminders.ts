@@ -8,7 +8,7 @@ import { query } from '../db/pool.js';
 export async function scheduleReminders(now = new Date()): Promise<number> {
   const fixtures = await query<any>(
     `SELECT f.id, f.kickoff_at, f.competition_id, f.home_team_id, f.away_team_id, ht.name AS h_name, at.name AS a_name
-     FROM fixtures f
+     FROM current_fixtures f
      JOIN competitions c ON c.id = f.competition_id AND c.supported
      JOIN teams ht ON ht.id = f.home_team_id
      JOIN teams at ON at.id = f.away_team_id

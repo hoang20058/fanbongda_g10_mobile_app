@@ -66,6 +66,11 @@ export function eventKind(raw: string, own = false, penalty = false): Pick<NEven
 export function teamKey(name: string) {
   const key = keyOf(name.normalize('NFD').replace(/\p{Diacritic}/gu, ''));
   switch (key) {
+    case 'liverpoolfc': return 'liverpool';
+    case 'sscnapoli': return 'napoli';
+    case 'losclille': return 'lille';
+    case 'asroma': return 'roma';
+    case 'deportivodeacoruna': return 'deportivoacoruna';
     case 'manutd': case 'manunited': return 'manchesterunited';
     case 'mancity': return 'manchestercity';
     case 'newcastle': return 'newcastleunited';

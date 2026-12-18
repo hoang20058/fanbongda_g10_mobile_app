@@ -27,6 +27,7 @@ import {
 } from './fixtureSync.js';
 import { providerHealth } from './health.js';
 import { catchUpFixtures } from './catchUp.js';
+import { reconcileStoredFixtures } from '../providers/fixtureDuplicates.js';
 import { afterApply } from './pipeline.js';
 
 /**
@@ -177,7 +178,7 @@ export async function syncSchedule(): Promise<void> {
     }
 
     if (p.name === 'replay') {
-      const finished = await query<{ provider_id: string }>(`SELECT f.provider_id FROM fixtures f
+      const finished = await query<{ provider_id: string }>(`SELECT f.provider_id FROM current_fixtures f
         JOIN competitions c ON c.id=f.competition_id AND c.supported
         WHERE f.provider=$1 AND f.status_group='finished' AND NOT f.has_detail
         ORDER BY f.last_detail_attempt_at NULLS FIRST, f.kickoff_at DESC LIMIT 300`, [p.name]);
@@ -194,7 +195,7 @@ async function backfillFinishedFixtures(p: FootballProvider) {
       `WITH candidates AS (
          SELECT f.provider_id, f.kickoff_at, f.last_detail_attempt_at,
            row_number() OVER (PARTITION BY f.season_id ORDER BY f.last_detail_attempt_at NULLS FIRST, f.kickoff_at DESC) AS season_order
-         FROM fixtures f JOIN competitions c ON c.id = f.competition_id AND c.supported
+         FROM current_fixtures f JOIN competitions c ON c.id = f.competition_id AND c.supported
        WHERE f.provider = $1 AND f.status_group = 'finished'
          AND (NOT f.has_detail OR f.detail_format_version < $2)
          AND (f.last_detail_attempt_at IS NULL OR f.last_detail_attempt_at < now() - interval '24 hours')
@@ -259,7 +260,7 @@ async function runLiveSync(): Promise<void> {
   const p = getProvider();
   await guarded('syncLive', async () => {
     const rows = await query<{ provider_id: string }>(
-      `SELECT f.provider_id FROM fixtures f JOIN competitions c ON c.id = f.competition_id AND c.supported
+      `SELECT f.provider_id FROM current_fixtures f JOIN competitions c ON c.id = f.competition_id AND c.supported
        WHERE f.provider = $1 AND (
          f.status_group = 'live'
          OR (f.status_group = 'scheduled' AND f.kickoff_at BETWEEN now() - interval '3 hours' AND now() + interval '70 minutes')
@@ -364,6 +365,7 @@ export async function startWorkers() {
     // Mỗi lần khởi động là một lần phát lại mới
     await resetReplay();
   }
+  if (provider instanceof BsdProvider && await reconcileStoredFixtures()) await cache.invalidate('fixtures:');
   const runSchedule = every('schedule', config.pollScheduleSeconds * 1000, syncSchedule);
   const runLive = every('live', config.pollLiveSeconds * 1000, syncLive);
   every('reminders', 30_000, () => scheduleReminders());

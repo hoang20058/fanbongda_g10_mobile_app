@@ -56,6 +56,8 @@ Thành công khi thấy dòng log:
 Mở thử `http://localhost:3000/api/meta`. Backend tự tạo bảng (migration) và tài khoản quản trị mặc định
 `admin@fanthethao.local` / `admin123`, xem trong `.env`.
 
+Khi nâng lên **v5** từ database có sẵn, khởi động lại backend để áp dụng migration 011 và đối chiếu lịch trùng giữa BSD và PitchAPI. Lịch chỉ hiển thị trận chính đã xác định. Dữ liệu gốc và ID nguồn dự phòng được giữ trong PostgreSQL.
+
 > **Không dùng Docker?** Tự cài PostgreSQL, tạo user `fan` (mật khẩu `fan`) và database `fanthethao`,
 > hoặc sửa `DATABASE_URL` trong `.env`.
 

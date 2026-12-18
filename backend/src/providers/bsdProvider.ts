@@ -147,7 +147,7 @@ export class BsdProvider implements FootballProvider {
       }
       const changed = await this.changedFixtureIds(filters, since, until);
       const unresolved = await query<{ source_fixture_id: string }>(`SELECT l.source_fixture_id
-        FROM fixtures f JOIN competitions c ON c.id=f.competition_id
+        FROM current_fixtures f JOIN competitions c ON c.id=f.competition_id
         JOIN fixture_provider_links l ON l.fixture_id=f.id AND l.source='bsd'
         WHERE f.provider=$1 AND c.provider_id=$2 AND (f.status_group='live' OR
         (f.status_group IN ('scheduled','postponed') AND f.kickoff_at BETWEEN $3 AND $4))`, [this.name, key, from, until]);
@@ -239,7 +239,7 @@ export class BsdProvider implements FootballProvider {
     const saved = await query<{ provider_id: string; kickoff: Date; status_group: string; home: string; away: string; home_id: string; away_id: string; linked: string | null }>(
       `SELECT f.provider_id,f.kickoff_at AS kickoff,f.status_group,h.name AS home,a.name AS away,
          h.provider_id AS home_id,a.provider_id AS away_id,l.source_fixture_id AS linked
-       FROM fixtures f JOIN competitions c ON f.competition_id=c.id JOIN seasons s ON f.season_id=s.id
+       FROM current_fixtures f JOIN competitions c ON f.competition_id=c.id JOIN seasons s ON f.season_id=s.id
        JOIN teams h ON f.home_team_id=h.id JOIN teams a ON f.away_team_id=a.id
        LEFT JOIN fixture_provider_links l ON l.fixture_id=f.id AND l.source='bsd'
        WHERE f.provider=$1 AND c.provider_id=$2 AND s.year=$3`, [this.name, key, season.year],
@@ -263,9 +263,10 @@ export class BsdProvider implements FootballProvider {
       const kickoff = Date.parse(f.event_date), state = bsdMatchState(f);
       if (!home || !away || !state || !Number.isFinite(kickoff)) return invalid(id);
       const match = matchKey(f.event_date, f.home_team, f.away_team);
-      const choices = (previous.get(match) ?? []).filter((x) => x.home_id === home.providerId && x.away_id === away.providerId);
+      const choices = previous.get(match) ?? [];
       const linked = saved.find((x) => x.linked === id) ?? saved.find((x) => x.linked && replacements.get(f.id)?.includes(x.linked));
-      if (linked && (linked.home_id !== home.providerId || linked.away_id !== away.providerId)) return invalid(id);
+      if (linked && ((linked.home_id !== home.providerId && teamKey(linked.home) !== teamKey(home.name)) ||
+          (linked.away_id !== away.providerId && teamKey(linked.away) !== teamKey(away.name)))) return invalid(id);
       const sameTeams = saved.filter((x) => x.home_id === home.providerId && x.away_id === away.providerId);
       const samePair = rows.filter((r) => !r.replaced_by && r.home_team_id === f.home_team_id && r.away_team_id === f.away_team_id);
       // Một cặp sân nhà/sân khách duy nhất trong giải vòng tròn vẫn là cùng trận nếu giờ đá đã dời.
@@ -279,7 +280,9 @@ export class BsdProvider implements FootballProvider {
       }
       return [{ providerId: anchor?.provider_id ?? `bsd:${id}`, competitionProviderId: key, seasonYear: season.year,
         kickoffAt: new Date(kickoff).toISOString(), round: string(f.round_label) ?? string(f.round_name) ?? (f.round_number ? String(f.round_number) : null),
-        home, away, ...state, venueName: null, venueCity: null, referee: null,
+        home: anchor ? { ...home, providerId: anchor.home_id } : home,
+        away: anchor ? { ...away, providerId: anchor.away_id } : away,
+        ...state, venueName: null, venueCity: null, referee: null,
         bsdLink: { id, homeId, awayId, replacesId: linked?.linked && linked.linked !== id ? linked.linked : undefined } }];
     });
   }

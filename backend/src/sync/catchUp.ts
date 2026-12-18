@@ -20,7 +20,7 @@ export async function catchUpFixtures(provider: BsdProvider): Promise<{ from: Da
     if (!locked) return null;
     const { started, checkpoint, initial } = (await queryOne<{ started: Date; checkpoint: Date | null; initial: Date }>(
       `SELECT clock_timestamp() AS started, (SELECT last_successful_sync_at FROM sync_checkpoints WHERE source=$1) AS checkpoint,
-       LEAST(now() - interval '7 days', (SELECT min(f.kickoff_at) FROM fixtures f JOIN competitions c ON c.id=f.competition_id
+       LEAST(now() - interval '7 days', (SELECT min(f.kickoff_at) FROM current_fixtures f JOIN competitions c ON c.id=f.competition_id
          WHERE f.provider=$2 AND c.supported AND f.status_group IN ('scheduled','live') AND f.kickoff_at < now())) AS initial`,
       [SOURCE, provider.name], lock,
     ))!;

@@ -45,7 +45,7 @@ export async function fixtureAbsences(fixtureId: number) {
   const fixture = await queryOne<{ provider_id: string; status_group: string; home: string; away: string; home_id: number; away_id: number }>(
     `SELECT f.provider_id, f.status_group, h.provider_id AS home, a.provider_id AS away,
             f.home_team_id AS home_id, f.away_team_id AS away_id
-     FROM fixtures f JOIN teams h ON h.id = f.home_team_id JOIN teams a ON a.id = f.away_team_id
+     FROM current_fixtures f JOIN teams h ON h.id = f.home_team_id JOIN teams a ON a.id = f.away_team_id
      WHERE f.id = $1 AND f.provider = $2`,
     [fixtureId, provider.name],
   );
@@ -62,11 +62,11 @@ export async function fixtureAbsences(fixtureId: number) {
               COALESCE(recent.team_id, CASE WHEN f.status_group = 'scheduled' THEN p.team_id END) AS source_team,
               COALESCE(recent.number, CASE WHEN f.status_group = 'scheduled' AND (recent.team_id IS NULL OR recent.team_id = p.team_id) THEN p.number END) AS source_number
        FROM unnest($2::text[]) AS source(provider_id)
-       CROSS JOIN fixtures f
+       CROSS JOIN current_fixtures f
        LEFT JOIN players p ON p.provider = $1 AND p.provider_id = source.provider_id
        LEFT JOIN LATERAL (
          SELECT ps.team_id, ps.number, ps.position FROM player_match_stats ps
-         JOIN fixtures old ON old.id = ps.fixture_id
+         JOIN current_fixtures old ON old.id = ps.fixture_id
          WHERE ps.player_key = 'p:' || source.provider_id AND ps.minutes > 0
            AND old.provider = f.provider AND old.season_id = f.season_id AND old.kickoff_at <= f.kickoff_at
            AND ps.team_id IN (f.home_team_id, f.away_team_id)

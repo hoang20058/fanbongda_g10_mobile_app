@@ -82,7 +82,7 @@ async function previousLineupRatings(fixtureId: number): Promise<PreviousRating[
      CROSS JOIN LATERAL (
        SELECT ps.rating, ps.rating_source, f.kickoff_at
        FROM player_match_stats ps
-       JOIN fixtures f ON f.id = ps.fixture_id
+       JOIN current_fixtures f ON f.id = ps.fixture_id
        WHERE ps.player_key = 'p:' || lp.provider_player_id AND ps.minutes > 0
          AND f.provider = current_match.provider AND f.status_group = 'finished'
          AND f.kickoff_at < current_match.kickoff_at AND f.kickoff_at <= now()
@@ -132,7 +132,7 @@ export async function playerProfile(id: number) {
        CASE WHEN COUNT(DISTINCT pms.rating_source) = 1 THEN count(pms.rating)::int ELSE 0 END AS rated_matches,
        CASE WHEN COUNT(DISTINCT pms.rating_source) = 1 THEN max(pms.rating_source) END AS rating_source
      FROM player_match_stats pms
-     JOIN fixtures f ON f.id = pms.fixture_id
+     JOIN current_fixtures f ON f.id = pms.fixture_id
      JOIN competitions c ON c.id = f.competition_id AND c.supported
      JOIN seasons s ON s.id = f.season_id AND s.is_current
      WHERE pms.player_id = $1 AND f.status_group = 'finished'
@@ -141,7 +141,7 @@ export async function playerProfile(id: number) {
   );
 
   const matchRows = await query<any>(
-    `SELECT pms.*, f.id AS fid FROM player_match_stats pms JOIN fixtures f ON f.id = pms.fixture_id
+    `SELECT pms.*, f.id AS fid FROM player_match_stats pms JOIN current_fixtures f ON f.id = pms.fixture_id
      JOIN competitions c ON c.id = f.competition_id AND c.supported
      WHERE pms.player_id = $1 AND f.status_group IN ('finished','live')
      ORDER BY f.kickoff_at DESC LIMIT 10`,
@@ -233,7 +233,7 @@ export async function playerMatchHistory(id: number, offset: number, source?: 'b
   if (source === 'bsd') {
     throw new HttpError(503, 'source_unavailable', 'Chưa tải được trang lịch sử từ BSD. Vui lòng thử lại.');
   }
-  const rows = await query<any>(`SELECT ps.*, f.id AS fid FROM player_match_stats ps JOIN fixtures f ON f.id=ps.fixture_id
+  const rows = await query<any>(`SELECT ps.*, f.id AS fid FROM player_match_stats ps JOIN current_fixtures f ON f.id=ps.fixture_id
     WHERE ps.player_id=$1 AND ps.minutes>0 AND f.status_group='finished' ORDER BY f.kickoff_at DESC, f.id DESC LIMIT 9 OFFSET $2`, [id, offset]);
   const fixtures = rows.length ? await summaries('f.id=ANY($1::bigint[])', [rows.map((r) => r.fid)], 'f.kickoff_at DESC', 9) : [];
   const items = rows.slice(0, 8).flatMap((r) => {

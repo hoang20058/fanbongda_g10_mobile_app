@@ -56,7 +56,7 @@ export function currentProvider() {
 }
 
 export async function summaries(whereSql: string, params: unknown[], orderSql = 'f.kickoff_at ASC, f.id ASC', limit = 500): Promise<FixtureSummaryDTO[]> {
-  const rows = await query(`${SUMMARY_SELECT} WHERE ${whereSql} ORDER BY ${orderSql} LIMIT ${Math.floor(limit)}`, params);
+  const rows = await query(`${SUMMARY_SELECT} WHERE f.canonical_fixture_id IS NULL AND (${whereSql}) ORDER BY ${orderSql} LIMIT ${Math.floor(limit)}`, params);
   return rows.map(toSummary);
 }
 

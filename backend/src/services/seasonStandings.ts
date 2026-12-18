@@ -6,7 +6,7 @@ export const seasonInPlay = `f.status_group = 'live' OR
 
 export async function activeSeasons(seasonIds: number[], teamId?: number) {
   const season = seasonIds.length === 1 ? 'f.season_id = $1' : 'f.season_id = ANY($1::bigint[])';
-  const rows = await query<{ season_id: number }>(`SELECT DISTINCT f.season_id FROM fixtures f
+  const rows = await query<{ season_id: number }>(`SELECT DISTINCT f.season_id FROM current_fixtures f
     WHERE ${season} AND (${seasonInPlay})
     ${teamId === undefined ? '' : 'AND (f.home_team_id=$2 OR f.away_team_id=$2)'}`,
   [seasonIds.length === 1 ? seasonIds[0] : seasonIds, ...(teamId === undefined ? [] : [teamId])]);
@@ -24,7 +24,7 @@ export async function standingsView(seasonId: number, type: string, liveUpdates:
   const rows = await query<Row>(`SELECT s.*, t.name,t.short_name,t.logo_url FROM standings s JOIN teams t ON t.id=s.team_id
     WHERE s.season_id=$1 ORDER BY s.group_name,s.rank`, [seasonId]);
   const scores = liveUpdates && rows.length ? await query<Score>(`SELECT home_team_id,away_team_id,home_goals,away_goals,status_group,kickoff_at,round,synced_at
-    FROM fixtures f WHERE season_id=$1 AND home_goals IS NOT NULL AND away_goals IS NOT NULL
+    FROM current_fixtures f WHERE season_id=$1 AND home_goals IS NOT NULL AND away_goals IS NOT NULL
       AND ((status_group='live' AND synced_at > now() - interval '5 minutes' AND status_code NOT IN ('ET','BT','P'))
         OR (status_code='FT' AND finished_at > now() - interval '12 minutes'))
     ORDER BY (status_group='live') DESC, kickoff_at DESC`, [seasonId]) : [];

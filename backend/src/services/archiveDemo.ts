@@ -178,7 +178,7 @@ export async function startArchiveDemo() {
   const start = Date.parse(`${day}T${hhmm}:00+07:00`);
   const dayStart = Date.parse(`${day}T00:00:00+07:00`);
   const ids = await query<{ id: number }>(
-    `SELECT f.id FROM fixtures f JOIN competitions c ON c.id = f.competition_id
+    `SELECT f.id FROM current_fixtures f JOIN competitions c ON c.id = f.competition_id
      WHERE f.provider = $3 AND c.supported AND f.status_code = 'FT'
        AND f.kickoff_at >= $1 AND f.kickoff_at < $2 AND f.has_detail
      ORDER BY f.kickoff_at, f.id`,
